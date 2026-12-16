@@ -1,0 +1,336 @@
+"""PNG 数据块（chunk）的构造与序列化。"""
+
+from __future__ import annotations
+
+import struct
+import zlib
+from collections.abc import Buffer, Sequence
+from io import BytesIO
+from typing import BinaryIO, Self, final, overload, override
+
+from .field import Enum, field
+
+
+class PngChunkType(bytes):
+    def is_ancillary(self):
+        """False = critical, True = ancillary
+
+        A decoder encountering an unknown chunk which is ancillary can safely
+        ignore the chunk."""
+        return bool((self[0] >> 5) & 1)
+
+    def is_private(self):
+        """False = public, True = private
+
+        A chunk is out of PNG specification and defined by applications for
+        their own purposes.
+
+        The purpose of this bit is to ensure the namespaces separation beteewn
+        public chunks and private chunks. It has no functional significance."""
+        return bool((self[1] >> 5) & 1)
+
+    def is_reserved(self):
+        return bool((self[2] >> 5) & 1)
+
+    def is_safe_to_copy(self):
+        """PNG editors can safely copy this chunk to an edited new file even if
+        they don't recognize it. This bit is designed for ancillary chunks."""
+        return bool((self[3] >> 5) & 1)
+
+    @override
+    def __str__(self) -> str:
+        """Chunk type is always encoded in anscii, so it can be converted to a str."""
+        return self.decode()
+
+
+class PngChunk:
+    """Each chunk consists of four parts:
+
+    - Length (4-byte): the length of Chunk Data
+    - Chunk Type (4-byte)
+    - Chunk Data
+    - CRC (4-byte): Cyclic Redundancy Check of Chunk Type + Chunk Data
+    """
+
+    def __init__(self, chunk_type: PngChunkType | bytes, chunk_data: Buffer):
+        self.chunk_type = chunk_type
+        self.chunk_data = chunk_data
+
+    @property
+    def length(self) -> int:
+        return len(self.chunk_data)
+
+    @property
+    def chunk_type(self) -> PngChunkType:
+        return self._chunk_type
+
+    @chunk_type.setter
+    def chunk_type(self, chunk_type: PngChunkType | bytes):
+        self._chunk_type = PngChunkType(chunk_type)
+
+    @property
+    def chunk_data(self) -> bytearray:
+        return self._chunk_data
+
+    @chunk_data.setter
+    def chunk_data(self, chunk_data: Buffer):
+        self._chunk_data = bytearray(chunk_data)
+
+    @property
+    def crc(self) -> int:
+        return zlib.crc32(self.chunk_type + self.chunk_data)
+
+    @classmethod
+    def from_binary(cls, binary: BinaryIO | bytes, verify: bool = True) -> Self:
+        if isinstance(binary, bytes):
+            io = BytesIO(binary)
+        else:
+            io = binary
+
+        length, chunk_type = struct.unpack(">I4s", io.read(8))
+        chunk_data = io.read(length)
+        (crc,) = struct.unpack(">I", io.read(4))
+
+        chunk_type = PngChunkType(chunk_type)
+        chunk = cls.__new__(cls)
+        chunk.chunk_type = chunk_type
+        chunk.chunk_data = chunk_data
+
+        if verify:
+            if crc != chunk.crc:
+                raise ValueError(f"CRC verify failed on chunk {chunk_type}")
+            chunk.verify()
+
+        return chunk
+
+    @overload
+    def to_binary(self, binary: BinaryIO) -> None: ...
+    @overload
+    def to_binary(self) -> bytes: ...
+
+    def to_binary(self, binary: BinaryIO | None = None) -> None | bytes:
+        def write(io: BinaryIO) -> None:
+            io.write(struct.pack(">I4s", self.length, self.chunk_type))
+            io.write(self.chunk_data)
+            io.write(struct.pack(">I", self.crc))
+
+        if binary is None:
+            io = BytesIO()
+            write(io)
+            return io.getvalue()
+        else:
+            write(binary)
+
+    def verify(self) -> None:
+        return
+
+    def __buffer__(self, flags: int) -> memoryview:
+        return self.chunk_data.__buffer__(flags)
+
+
+@final
+class IhdrChunk(PngChunk):
+    """IHDR header contains:
+
+    - Width (4 bytes)
+    - Height (4 bytes)
+    - Bit depth (1 bytes)
+    - Color type (1 bytes)
+    - Compression method (1 bytes)
+    - Filter method (1 bytes)
+    - Interlace method (1 bytes)"""
+
+    def __init__(self, chunk_data: Buffer | None = None):
+        if chunk_data is None:
+            chunk_data = bytearray(13)
+
+        super().__init__(b"IHDR", chunk_data)
+
+    class ColorType(Enum):
+        GRAYSCALE = 0
+        RGB = 2
+        INDEXED = 3
+        GRAYSCALE_ALPHA = 4
+        RGB_ALPHA = 6
+
+    class CompressionMethod(Enum):
+        FLATE = 0
+
+    class FilterMethod(Enum):
+        ADATIVE = 0
+
+    class InterlaceMethod(Enum):
+        NONE = 0
+        ADAM7 = 1
+
+    @field(">I", 0)
+    def width(self) -> int: ...
+
+    @field(">I", 4)
+    def height(self) -> int: ...
+
+    @field(">B", 8)
+    def bit_depth(self) -> int: ...
+
+    @field(">B", 9)
+    def color_type(self, i: int) -> ColorType:
+        return self.ColorType(i)
+
+    @field(">B", 10)
+    def compression_method(self, i: int) -> CompressionMethod:
+        return self.CompressionMethod(i)
+
+    @field(">B", 11)
+    def filter_method(self, i: int) -> FilterMethod:
+        return self.FilterMethod(i)
+
+    @field(">B", 12)
+    def interlace_method(self, i: int) -> InterlaceMethod:
+        return self.InterlaceMethod(i)
+
+    @override
+    def verify(self) -> None:
+        if len(self.chunk_data) != 13:
+            raise ValueError(
+                f"IHDRChunk size should be 13, but actual {len(self.chunk_data)}"
+            )
+        if self.width == 0:
+            raise ValueError("width should not be zero")
+        if self.height == 0:
+            raise ValueError("height should not be zero")
+        if self.bit_depth not in {1, 2, 4, 8, 16}:
+            raise ValueError(
+                f"bit_depth should be 1, 2, 4, 8, 16, but actual {self.bit_depth}"
+            )
+        type(self).color_type.verify(self)
+        allowed_bit_depth = {
+            self.ColorType.GRAYSCALE: {1, 2, 4, 8, 16},
+            self.ColorType.RGB: {8, 16},
+            self.ColorType.INDEXED: {1, 2, 4, 8},
+            self.ColorType.GRAYSCALE_ALPHA: {8, 16},
+            self.ColorType.RGB_ALPHA: {8, 16},
+        }[self.color_type]
+        if self.bit_depth not in allowed_bit_depth:
+            raise ValueError(
+                f"bit_depth should be {', '.join(map(str, sorted(allowed_bit_depth)))} "
+                f"for color_type {self.color_type}, but actual {self.bit_depth}"
+            )
+        type(self).compression_method.verify(self)
+        type(self).filter_method.verify(self)
+        type(self).interlace_method.verify(self)
+
+
+class PtleItem:
+    """Entry in PLTE chunk contains a 3-byte series of the form:
+
+    - Red (1 bytes)
+    - Greed (1 bytes)
+    - Blue (1 bytes)"""
+
+    def __init__(self, data: bytearray):
+        self._data = data
+
+    def get(self) -> tuple[int, int, int]:
+        return self.red, self.green, self.blue
+
+    @field(">B", 0)
+    def red(self) -> int: ...
+
+    @field(">B", 1)
+    def green(self) -> int: ...
+
+    @field(">B", 2)
+    def blue(self) -> int: ...
+
+    def __buffer__(self, flags: int) -> memoryview:
+        return self._data.__buffer__(flags)
+
+
+@final
+class _PtleView(Sequence[PtleItem]):
+    def __init__(self, data: bytearray, start: int = 0, step: int = 1):
+        self._data = data
+        self._start = start
+        self._step = step
+
+    @override
+    def __len__(self) -> int:
+        return len(self._data) // 3
+
+    @overload
+    def __getitem__(self, index: int, /) -> PtleItem: ...
+
+    @overload
+    def __getitem__(self, index: slice[int | None], /) -> Sequence[PtleItem]: ...
+
+    @override
+    def __getitem__(
+        self, index: int | slice[int | None]
+    ) -> PtleItem | Sequence[PtleItem]:
+        if isinstance(index, int):
+            begin = (self._start + self._step * index) * 3
+            return PtleItem(self._data[begin : begin + 3])
+        start = (index.start or 0) + (index.step or 1) * self._start
+        step = (index.step or 1) * self._step
+        return _PtleView(self._data, start, step)
+
+
+@final
+class PtleChunk(PngChunk, Sequence[PtleItem]):
+    def __init__(self, chunk_data: Buffer):
+        super().__init__(b"PTLE", chunk_data)
+        self._view = _PtleView(self._chunk_data)
+
+    @override
+    def __len__(self):
+        return len(self._view)
+
+    @overload
+    def __getitem__(self, index: int, /) -> PtleItem: ...
+
+    @overload
+    def __getitem__(self, index: slice[int | None], /) -> Sequence[PtleItem]: ...
+
+    @override
+    def __getitem__(
+        self, index: int | slice[int | None]
+    ) -> PtleItem | Sequence[PtleItem]:
+        return self._view[index]
+
+
+@final
+class IdatChunk(PngChunk):
+    """Use ``chunk_data` to get compressed data"""
+
+    def __init__(self, chunk_data: Buffer):
+        super().__init__(b"IDAT", chunk_data)
+
+
+@final
+class IendChunk(PngChunk):
+    def __init__(self, chunk_data: Buffer):
+        super().__init__(b"IEND", chunk_data)
+
+
+@final
+class BkgdChunk(PngChunk):
+    def __init__(self, chunk_data: Buffer):
+        super().__init__(b"bKGD", chunk_data)
+
+    # For color type 3 (indexed color)
+    @field(">B", 0)
+    def palette(self) -> int: ...
+
+    # For color types 0 and 4 (grayscale, with or without apha)
+    @field(">H", 0)
+    def gray(self) -> int: ...
+
+    # For color types 2 and 6 (truecolor, with or without alpha)
+    @field(">H", 0)
+    def red(self) -> int: ...
+
+    @field(">H", 2)
+    def green(self) -> int: ...
+
+    @field(">H", 4)
+    def blue(self) -> int: ...
