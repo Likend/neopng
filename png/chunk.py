@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import abc
 import struct
 import zlib
-from collections.abc import Buffer, Sequence
+from abc import abstractmethod
+from collections.abc import Buffer, Generator, Sequence
 from io import BytesIO
-from typing import BinaryIO, Self, final, overload, override
+from typing import BinaryIO, ClassVar, Self, final, overload, override
 
 from .field import Enum, field
 
@@ -15,8 +17,7 @@ class PngChunkType(bytes):
     def is_ancillary(self):
         """False = critical, True = ancillary
 
-        A decoder encountering an unknown chunk which is ancillary can safely
-        ignore the chunk."""
+        A decoder can safely ignore the unknown ancillary chunk."""
         return bool((self[0] >> 5) & 1)
 
     def is_private(self):
@@ -43,7 +44,46 @@ class PngChunkType(bytes):
         return self.decode()
 
 
-class PngChunk:
+class PngChunkBase(abc.ABC):
+    @property
+    @abstractmethod
+    def chunk_type(self) -> PngChunkType: ...
+
+    @property
+    @abstractmethod
+    def chunk_data(self) -> bytearray: ...
+
+    @property
+    def crc(self) -> int:
+        return zlib.crc32(self.chunk_type + self.chunk_data)
+
+    @property
+    def length(self) -> int:
+        return len(self.chunk_data)
+
+    @overload
+    def to_binary(self, binary: BinaryIO) -> None: ...
+    @overload
+    def to_binary(self) -> bytes: ...
+
+    def to_binary(self, binary: BinaryIO | None = None) -> None | bytes:
+        def write(io: BinaryIO) -> None:
+            io.write(struct.pack(">I4s", self.length, self.chunk_type))
+            io.write(self.chunk_data)
+            io.write(struct.pack(">I", self.crc))
+
+        if binary is None:
+            io = BytesIO()
+            write(io)
+            return io.getvalue()
+        else:
+            write(binary)
+
+    def __buffer__(self, flags: int) -> memoryview:
+        return self.chunk_data.__buffer__(flags)
+
+
+class PngChunk(PngChunkBase):
     """Each chunk consists of four parts:
 
     - Length (4-byte): the length of Chunk Data
@@ -57,10 +97,7 @@ class PngChunk:
         self.chunk_data = chunk_data
 
     @property
-    def length(self) -> int:
-        return len(self.chunk_data)
-
-    @property
+    @override
     def chunk_type(self) -> PngChunkType:
         return self._chunk_type
 
@@ -69,16 +106,13 @@ class PngChunk:
         self._chunk_type = PngChunkType(chunk_type)
 
     @property
+    @override
     def chunk_data(self) -> bytearray:
         return self._chunk_data
 
     @chunk_data.setter
     def chunk_data(self, chunk_data: Buffer):
         self._chunk_data = bytearray(chunk_data)
-
-    @property
-    def crc(self) -> int:
-        return zlib.crc32(self.chunk_type + self.chunk_data)
 
     @classmethod
     def from_binary(cls, binary: BinaryIO | bytes, verify: bool = True) -> Self:
@@ -103,48 +137,61 @@ class PngChunk:
 
         return chunk
 
-    @overload
-    def to_binary(self, binary: BinaryIO) -> None: ...
-    @overload
-    def to_binary(self) -> bytes: ...
-
-    def to_binary(self, binary: BinaryIO | None = None) -> None | bytes:
-        def write(io: BinaryIO) -> None:
-            io.write(struct.pack(">I4s", self.length, self.chunk_type))
-            io.write(self.chunk_data)
-            io.write(struct.pack(">I", self.crc))
-
-        if binary is None:
-            io = BytesIO()
-            write(io)
-            return io.getvalue()
-        else:
-            write(binary)
-
     def verify(self) -> None:
         return
 
-    def __buffer__(self, flags: int) -> memoryview:
-        return self.chunk_data.__buffer__(flags)
+
+class PngChunkTyped(PngChunkBase):
+    CHUNK_TYPE: ClassVar[PngChunkType] = NotImplemented
+
+    def __init__(self, chunk_data: Buffer):
+        self.chunk_data = chunk_data
+
+    def __init_subclass__(cls) -> None:
+        super().__init_subclass__()
+
+        if cls.CHUNK_TYPE is NotImplemented:
+            raise NotImplementedError(
+                f"CHUNK_TYPE is not defined in subclass of {cls.__name__}"
+            )
+
+    @property
+    @override
+    def chunk_data(self) -> bytearray:
+        return self._chunk_data
+
+    @chunk_data.setter
+    def chunk_data(self, chunk_data: Buffer):
+        self._chunk_data = bytearray(chunk_data)
+
+    @property
+    @override
+    def chunk_type(self) -> PngChunkType:
+        return self.CHUNK_TYPE
+
+    def verify(self) -> None:
+        pass
 
 
 @final
-class IhdrChunk(PngChunk):
+class IhdrChunk(PngChunkTyped):
     """IHDR header contains:
 
-    - Width (4 bytes)
-    - Height (4 bytes)
-    - Bit depth (1 bytes)
-    - Color type (1 bytes)
+    - Width              (4 bytes)
+    - Height             (4 bytes)
+    - Bit depth          (1 bytes)
+    - Color type         (1 bytes)
     - Compression method (1 bytes)
-    - Filter method (1 bytes)
-    - Interlace method (1 bytes)"""
+    - Filter method      (1 bytes)
+    - Interlace method   (1 bytes)"""
+
+    CHUNK_TYPE = PngChunkType(b"IHDR")
 
     def __init__(self, chunk_data: Buffer | None = None):
         if chunk_data is None:
             chunk_data = bytearray(13)
 
-        super().__init__(b"IHDR", chunk_data)
+        super().__init__(chunk_data)
 
     class ColorType(Enum):
         GRAYSCALE = 0
@@ -223,9 +270,9 @@ class IhdrChunk(PngChunk):
 class PtleItem:
     """Entry in PLTE chunk contains a 3-byte series of the form:
 
-    - Red (1 bytes)
+    - Red   (1 bytes)
     - Greed (1 bytes)
-    - Blue (1 bytes)"""
+    - Blue  (1 bytes)"""
 
     def __init__(self, data: bytearray):
         self._data = data
@@ -241,6 +288,17 @@ class PtleItem:
 
     @field(">B", 2)
     def blue(self) -> int: ...
+
+    def __iter__(self) -> Generator[int]:
+        """To support sequence unpacking.
+
+        ```python
+        red, green, blue = PtleItem(...)
+        ```
+        """
+        yield self.red
+        yield self.green
+        yield self.blue
 
     def __buffer__(self, flags: int) -> memoryview:
         return self._data.__buffer__(flags)
@@ -276,9 +334,11 @@ class _PtleView(Sequence[PtleItem]):
 
 
 @final
-class PtleChunk(PngChunk, Sequence[PtleItem]):
+class PtleChunk(PngChunkTyped, Sequence[PtleItem]):
+    CHUNK_TYPE = PngChunkType(b"PTLE")
+
     def __init__(self, chunk_data: Buffer):
-        super().__init__(b"PTLE", chunk_data)
+        super().__init__(chunk_data)
         self._view = _PtleView(self._chunk_data)
 
     @override
@@ -297,25 +357,36 @@ class PtleChunk(PngChunk, Sequence[PtleItem]):
     ) -> PtleItem | Sequence[PtleItem]:
         return self._view[index]
 
+    @override
+    def verify(self) -> None:
+        if len(self.chunk_data) % 3 != 0:
+            raise ValueError("The length of PTLE chunk should be divided by 3")
+
 
 @final
-class IdatChunk(PngChunk):
+class IdatChunk(PngChunkTyped):
     """Use ``chunk_data` to get compressed data"""
 
+    CHUNK_TYPE = PngChunkType(b"IDAT")
+
     def __init__(self, chunk_data: Buffer):
-        super().__init__(b"IDAT", chunk_data)
+        super().__init__(chunk_data)
 
 
 @final
-class IendChunk(PngChunk):
+class IendChunk(PngChunkTyped):
+    CHUNK_TYPE = PngChunkType(b"IEND")
+
     def __init__(self, chunk_data: Buffer):
-        super().__init__(b"IEND", chunk_data)
+        super().__init__(chunk_data)
 
 
 @final
-class BkgdChunk(PngChunk):
+class BkgdChunk(PngChunkTyped):
+    CHUNK_TYPE = PngChunkType(b"bKGD")
+
     def __init__(self, chunk_data: Buffer):
-        super().__init__(b"bKGD", chunk_data)
+        super().__init__(chunk_data)
 
     # For color type 3 (indexed color)
     @field(">B", 0)
