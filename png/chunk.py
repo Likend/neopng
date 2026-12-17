@@ -195,7 +195,9 @@ class IhdrChunk(PngChunkTyped):
     - Color type         (1 bytes)
     - Compression method (1 bytes)
     - Filter method      (1 bytes)
-    - Interlace method   (1 bytes)"""
+    - Interlace method   (1 bytes)
+
+    This chunk must be appeared first."""
 
     CHUNK_TYPE = PngChunkType(b"IHDR")
 
@@ -362,6 +364,10 @@ class _PtleView(Sequence[PtleItem]):
 
 @final
 class PtleChunk(PngChunkTyped, Sequence[PtleItem]):
+    """The PTLE chunk contains from 1 to 256 palette entries.
+    Each entry contains 3 bytes as mentioned in ``PtleItem``.
+    """
+
     CHUNK_TYPE = PngChunkType(b"PTLE")
 
     def __init__(self, chunk_data: Buffer):
@@ -387,12 +393,18 @@ class PtleChunk(PngChunkTyped, Sequence[PtleItem]):
     @override
     def verify(self) -> None:
         if len(self.chunk_data) % 3 != 0:
-            raise ValueError("The length of PTLE chunk should be divided by 3")
+            raise ValueError("The length of PTLE chunk data should be divided by 3")
+        if not 1 <= len(self) <= 256:
+            raise ValueError(
+                f"The entry number of PTLE chunk should be in range [1, 256], but actual {len(self)}"
+            )
 
 
 @final
 class IdatChunk(PngChunkTyped):
-    """Use ``chunk_data` to get compressed data"""
+    """A single IDAT chunk contains the whole output datastream of the actual
+    image data, or part of that if multiple IDAT chunks are layout consecutively.
+    Use ``chunk_data` to get compressed datastream."""
 
     CHUNK_TYPE = PngChunkType(b"IDAT")
 
@@ -402,10 +414,17 @@ class IdatChunk(PngChunkTyped):
 
 @final
 class IendChunk(PngChunkTyped):
+    """The IEND chunk specifies the end of image chunks sequence. It should be empty."""
+
     CHUNK_TYPE = PngChunkType(b"IEND")
 
-    def __init__(self, chunk_data: Buffer):
-        super().__init__(chunk_data)
+    def __init__(self, chunk_data: Buffer | None = None):
+        super().__init__(chunk_data or b"")
+
+    @override
+    def verify(self) -> None:
+        if len(self.chunk_data) != 0:
+            raise ValueError("IEND chunk should be empty")
 
 
 _BKGD_LENGTH_MAP = {
@@ -419,6 +438,20 @@ _BKGD_LENGTH_MAP = {
 
 @final
 class BkgdChunk(PngChunkTyped):
+    """The bKGD chunk specifies a default background color to the image.
+
+    For the color type 3, the bKGD chunk contains:
+    - Palette index (1 byte)
+
+    For color types 0 and 4 (grayscale, with or without apha), bKGD contains:
+    - Gray          (2 bytes)
+
+    For color types 2 and 6 (truecolor, with or without apha), bKGD contains:
+    - Red           (2 bytes)
+    - Greem         (2 bytes)
+    - Blue          (2 bytes)
+    """
+
     CHUNK_TYPE = PngChunkType(b"bKGD")
 
     def __init__(
