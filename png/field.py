@@ -42,6 +42,8 @@ class _FieldWrapper[C: Buffer, T]:
         self.format = format
         self.offset = offset
         self.transform = transform
+        self.reverse_transform: Callable[[C, T], Any] = lambda c, x: x
+        self.condition: Callable[[C], bool] = lambda c: True
         self.__doc__ = doc
 
     def __set_name__(self, owner: type[C], name: str) -> None:
@@ -56,6 +58,7 @@ class _FieldWrapper[C: Buffer, T]:
         if instance is None:
             return self
 
+        self._check_condition(instance)
         ret = struct.unpack_from(
             self.format,
             instance,
@@ -64,12 +67,24 @@ class _FieldWrapper[C: Buffer, T]:
         return self.transform(instance, ret)
 
     def __set__(self, instance: C, value: T) -> None:
+        self._check_condition(instance)
+        processed_value = self.reverse_transform(instance, value)
         struct.pack_into(
             self.format,
             instance,
             self.offset,
-            value,
+            processed_value,
         )
+
+    def setter(self, reverse_transform: Callable[[C, T], Any]):
+        self.reverse_transform = reverse_transform
+
+    def enable_if(self, condition: Callable[[C], bool]):
+        self.condition = condition
+
+    def _check_condition(self, instance: C) -> None:
+        if not self.condition(instance):
+            raise ValueError(f"Can not call this method {self.__name__}")
 
     def verify(self, chunk: C):
         field = getattr(chunk, self.__name__)

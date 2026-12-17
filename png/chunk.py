@@ -200,6 +200,18 @@ class IhdrChunk(PngChunkTyped):
         GRAYSCALE_ALPHA = 4
         RGB_ALPHA = 6
 
+        def is_grayscale(self) -> bool:
+            return self in [self.GRAYSCALE, self.GRAYSCALE_ALPHA]
+
+        def is_truecolor(self) -> bool:
+            return self in [self.RGB, self.RGB_ALPHA]
+
+        def is_indexed(self) -> bool:
+            return self == self.INDEXED
+
+        def contains_alpha(self) -> bool:
+            return self in [self.GRAYSCALE_ALPHA, self.RGB_ALPHA]
+
     class CompressionMethod(Enum):
         FLATE = 0
 
@@ -274,7 +286,10 @@ class PtleItem:
     - Greed (1 bytes)
     - Blue  (1 bytes)"""
 
-    def __init__(self, data: bytearray):
+    def __init__(self, data: bytearray | None = None):
+        if data is None:
+            data = bytearray(3)
+
         self._data = data
 
     def get(self) -> tuple[int, int, int]:
@@ -385,23 +400,55 @@ class IendChunk(PngChunkTyped):
 class BkgdChunk(PngChunkTyped):
     CHUNK_TYPE = PngChunkType(b"bKGD")
 
-    def __init__(self, chunk_data: Buffer):
+    def __init__(
+        self, color_type: IhdrChunk.ColorType | int, chunk_data: Buffer | None = None
+    ):
+        self.color_type = IhdrChunk.ColorType(color_type)
+        if chunk_data is None:
+            LENGTH_MAP = {
+                IhdrChunk.ColorType.INDEXED: 1,
+                IhdrChunk.ColorType.GRAYSCALE: 2,
+                IhdrChunk.ColorType.GRAYSCALE_ALPHA: 2,
+                IhdrChunk.ColorType.RGB: 6,
+                IhdrChunk.ColorType.RGB_ALPHA: 6,
+            }
+            chunk_data = bytearray(LENGTH_MAP[color_type])
         super().__init__(chunk_data)
 
     # For color type 3 (indexed color)
     @field(">B", 0)
     def palette(self) -> int: ...
 
+    @palette.enable_if
+    def palette_condition(self) -> bool:
+        return self.color_type.is_indexed()
+
     # For color types 0 and 4 (grayscale, with or without apha)
     @field(">H", 0)
     def gray(self) -> int: ...
+
+    @gray.enable_if
+    def gray_condition(self) -> bool:
+        return self.color_type.is_grayscale()
 
     # For color types 2 and 6 (truecolor, with or without alpha)
     @field(">H", 0)
     def red(self) -> int: ...
 
+    @red.enable_if
+    def red_condition(self) -> bool:
+        return self.color_type.is_truecolor()
+
     @field(">H", 2)
     def green(self) -> int: ...
 
+    @green.enable_if
+    def green_condition(self) -> bool:
+        return self.color_type.is_truecolor()
+
     @field(">H", 4)
     def blue(self) -> int: ...
+
+    @blue.enable_if
+    def blue_condition(self) -> bool:
+        return self.color_type.is_truecolor()
