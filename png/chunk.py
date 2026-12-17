@@ -263,7 +263,7 @@ class IhdrChunk(PngChunkTyped):
     def verify(self) -> None:
         if len(self.chunk_data) != 13:
             raise ValueError(
-                f"IHDRChunk size should be 13, but actual {len(self.chunk_data)}"
+                f"IHDR chunk size should be 13, but actual {len(self.chunk_data)}"
             )
         if self.width == 0:
             raise ValueError("width should not be zero")
@@ -408,6 +408,15 @@ class IendChunk(PngChunkTyped):
         super().__init__(chunk_data)
 
 
+_BKGD_LENGTH_MAP = {
+    IhdrChunk.ColorType.INDEXED: 1,
+    IhdrChunk.ColorType.GRAYSCALE: 2,
+    IhdrChunk.ColorType.GRAYSCALE_ALPHA: 2,
+    IhdrChunk.ColorType.RGB: 6,
+    IhdrChunk.ColorType.RGB_ALPHA: 6,
+}
+
+
 @final
 class BkgdChunk(PngChunkTyped):
     CHUNK_TYPE = PngChunkType(b"bKGD")
@@ -417,14 +426,7 @@ class BkgdChunk(PngChunkTyped):
     ):
         self.color_type = IhdrChunk.ColorType(color_type)
         if chunk_data is None:
-            LENGTH_MAP = {
-                IhdrChunk.ColorType.INDEXED: 1,
-                IhdrChunk.ColorType.GRAYSCALE: 2,
-                IhdrChunk.ColorType.GRAYSCALE_ALPHA: 2,
-                IhdrChunk.ColorType.RGB: 6,
-                IhdrChunk.ColorType.RGB_ALPHA: 6,
-            }
-            chunk_data = bytearray(LENGTH_MAP[self.color_type])
+            chunk_data = bytearray(_BKGD_LENGTH_MAP[self.color_type])
         super().__init__(chunk_data)
 
     # For color type 3 (indexed color)
@@ -464,3 +466,11 @@ class BkgdChunk(PngChunkTyped):
     @blue.enable_if
     def blue_condition(self) -> bool:
         return self.color_type.is_truecolor()
+
+    @override
+    def verify(self) -> None:
+        expected_length = _BKGD_LENGTH_MAP[self.color_type]
+        if expected_length != len(self.chunk_data):
+            raise ValueError(
+                f"bKGD size should be {expected_length}, but actual {len(self.chunk_data)}"
+            )
