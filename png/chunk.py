@@ -10,7 +10,7 @@ from collections.abc import Buffer, Generator, Sequence
 from io import BytesIO
 from typing import BinaryIO, ClassVar, Self, final, overload, override
 
-from .field import Enum, field
+from .struct import Enum, field
 
 
 class PngChunkType(bytes):
@@ -412,7 +412,7 @@ class BkgdChunk(PngChunkTyped):
                 IhdrChunk.ColorType.RGB: 6,
                 IhdrChunk.ColorType.RGB_ALPHA: 6,
             }
-            chunk_data = bytearray(LENGTH_MAP[color_type])
+            chunk_data = bytearray(LENGTH_MAP[self.color_type])
         super().__init__(chunk_data)
 
     # For color type 3 (indexed color)

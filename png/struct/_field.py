@@ -2,33 +2,13 @@ from __future__ import annotations
 
 import inspect
 import struct
-from collections.abc import Buffer, Sequence
-from typing import TYPE_CHECKING, Any, overload, override
+from typing import TYPE_CHECKING, Any, overload
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Buffer, Callable
 
-
-class VerifyError(Exception): ...
-
-
-class EnumVerifyError(VerifyError):
-    def __init__(
-        self,
-        field_name: str,
-        allowed: Sequence[int],
-        actual_value: int,
-        enum_type: type[Enum],
-    ) -> None:
-        super().__init__()
-        self.field_name = field_name
-        self.allowed = allowed
-        self.actual_value = actual_value
-        self.enum_type = enum_type
-
-    @override
-    def __str__(self) -> str:
-        return f"{self.field_name} should be {', '.join(map(str, self.allowed))}, but actually is {self.actual_value}"
+from ._enum import Enum
+from ._error import EnumVerifyError
 
 
 class _FieldWrapper[C: Buffer, T]:
@@ -135,40 +115,3 @@ class field:
             )
 
         return wrapper
-
-
-class _EnumMeta(type):
-    def __new__(
-        cls,
-        name: str,
-        bases: tuple[type, ...],
-        namespace: dict[str, Any],
-        /,
-        **kwds: Any,
-    ):
-        rev_map = {
-            value: key for key, value in namespace.items() if isinstance(value, int)
-        }
-
-        def __repr__(self: Enum) -> str:
-            if self in rev_map:
-                return f"{name}.{rev_map[self]}"
-            return f"{name}@{int(self)}"
-
-        def verify(self: Enum):
-            if self not in rev_map:
-                raise EnumVerifyError(
-                    field_name=name,
-                    allowed=sorted(rev_map.keys()),
-                    actual_value=int(self),
-                    enum_type=type(self),
-                )
-
-        namespace["__repr__"] = __repr__
-        namespace["verify"] = verify
-
-        return super().__new__(cls, name, bases, namespace, **kwds)
-
-
-class Enum(int, metaclass=_EnumMeta):
-    def verify(self): ...

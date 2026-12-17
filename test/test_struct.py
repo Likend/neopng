@@ -1,4 +1,4 @@
-from png.field import Enum, field
+from png.struct import Enum, field
 
 
 class Fixture:
@@ -22,7 +22,8 @@ class Fixture:
         HAS = 140
 
     @field(">B", 6)
-    def type(self) -> Type: ...
+    def type(self, v: int) -> Type:
+        return self.Type(v)
 
 
 def test_field_getter_int():
@@ -45,11 +46,14 @@ def test_field_setter_int():
 def test_field_getter_enum():
     cls = Fixture()
     assert cls.type == Fixture.Type.NONE
+    assert cls.type == 70
+    assert type(Fixture.Type.NONE) is Fixture.Type
+    assert type(cls.type) is Fixture.Type
 
 
 def test_field_setter_enum():
     cls = Fixture()
-    cls.type = Fixture.Type(Fixture.Type.HAS) # weird
+    cls.type = Fixture.Type.HAS
     assert cls.buffer == bytearray([10, 20, 30, 40, 50, 60, 140, 80])
-    cls.type = 150   # pyright: ignore[reportAttributeAccessIssue]
+    cls.type = 150  # pyright: ignore[reportAttributeAccessIssue]
     assert cls.buffer == bytearray([10, 20, 30, 40, 50, 60, 150, 80])
