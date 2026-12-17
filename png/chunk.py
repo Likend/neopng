@@ -43,6 +43,18 @@ class PngChunkType(bytes):
         """Chunk type is always encoded in anscii, so it can be converted to a str."""
         return self.decode()
 
+    def verify(self):
+        """All charactor should be uppercase or lowercase ISO 646 [ISO646] letters
+        (A-Z or a-z)."""
+
+        def is_letter(val: int):
+            return ord("A") <= val <= ord("Z") or ord("a") <= val <= ord("z")
+
+        if len(self) != 4:
+            raise ValueError(f"ChunkType size should 4, but actual {len(self)}")
+        if not all(filter(is_letter, self)):
+            raise ValueError("ChunkType should be A-Z or a-z")
+
 
 class PngChunkBase(abc.ABC):
     @property
