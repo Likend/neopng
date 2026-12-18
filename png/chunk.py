@@ -749,6 +749,7 @@ class IccpChunk(_KeyValuePairChunk):
 
 
 _SBIT_LENGTH_MAP = {
+    IhdrChunk.ColorType.INDEXED: 3,
     IhdrChunk.ColorType.GRAYSCALE: 1,
     IhdrChunk.ColorType.GRAYSCALE_ALPHA: 2,
     IhdrChunk.ColorType.RGB: 3,
@@ -766,7 +767,7 @@ class SbitChunk(TypedPngChunk):
     For color type 0 (grayscale), the sBIT chunk contains:
     - Significant grayscale bits (1 byte)
 
-    For color type 2 (truecolor), the sBIT chunk contains:
+    For color types 2 and 3 (truecolor and indexed), the sBIT chunk contains:
     - Significant red bits       (1 byte)
     - Significant green bits     (1 byte)
     - Significant blue bits      (1 byte)
@@ -788,8 +789,6 @@ class SbitChunk(TypedPngChunk):
         self, color_type: IhdrChunk.ColorType | int, chunk_data: Buffer | None = None
     ):
         self.color_type = IhdrChunk.ColorType(color_type)
-        if self.color_type == IhdrChunk.ColorType.INDEXED:
-            raise ValueError("sBIT chunk should not be used for indexed images")
         if chunk_data is None:
             chunk_data = bytearray(_SBIT_LENGTH_MAP[self.color_type])
         super().__init__(chunk_data)
@@ -813,8 +812,11 @@ class SbitChunk(TypedPngChunk):
     @red_bits.enable_if
     @green_bits.enable_if
     @blue_bits.enable_if
-    def _is_truecolor(self) -> bool:
-        return self.color_type.is_truecolor()
+    def _is_rgb(self) -> bool:
+        return (
+            self.color_type.is_truecolor()
+            or self.color_type == IhdrChunk.ColorType.INDEXED
+        )
 
     @field(">B", 0)
     def alpha_bits(self) -> int: ...
@@ -832,8 +834,6 @@ class SbitChunk(TypedPngChunk):
 
     @override
     def verify(self) -> None:
-        if self.color_type == IhdrChunk.ColorType.INDEXED:
-            raise ValueError("sBIT chunk should not be used for indexed images")
         if self.length != _SBIT_LENGTH_MAP[self.color_type]:
             raise ValueError(
                 f"bKGD size should be {_SBIT_LENGTH_MAP[self.color_type]}, but actual {self.length}"
