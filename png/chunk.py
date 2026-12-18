@@ -691,6 +691,71 @@ class GamaChunk(TypedPngChunk):
             )
 
 
+@final
+class IccpChunk(TypedPngChunk):
+    """The iCCP chunk contains:
+    - Profile name 	        (1-79 bytes) (character string)
+    - Null separator 	    (1 byte)     (null character)
+    - Compression method 	(1 byte)
+    - Compressed profile 	(n bytes)
+    """
+
+    CHUNK_TYPE = PngChunkType(b"iCCP")
+
+    def __init__(self, chunk_data: Buffer):
+        super().__init__(chunk_data)
+        self._update_separator_position()
+
+    def _update_separator_position(self):
+        self._sep_pos = self.chunk_data.find(0)
+        if self._sep_pos != -1:
+            raise ValueError("a null seperator should be set inside iCCP chunk")
+
+    @TypedPngChunk.chunk_data.setter
+    def chunk_data(self, chunk_data: Buffer):
+        self._chunk_data = bytearray(chunk_data)
+        self._update_separator_position()
+
+    @property
+    def profile_name_raw(self) -> memoryview:
+        return memoryview(self.chunk_data)[: self._sep_pos]
+
+    @property
+    def profile_name(self) -> str:
+        name = self.profile_name_raw
+        return bytes(name).decode(encoding="latin-1")
+
+    @profile_name.setter
+    def profile_name(self, data: Sequence[int] | str):
+        if isinstance(data, str):
+            data = data.encode(encoding="latin-1")
+        self.chunk_data[: self._sep_pos] = data
+        self._sep_pos = len(data)
+
+    class CompressionMethod(Enum):
+        FLATE = 0
+
+    @field(">B", 1)
+    def compression_method(self, value: int) -> CompressionMethod:
+        return self.CompressionMethod(value)
+
+    @compression_method.based_on_offset
+    def _offset_based(self) -> int:
+        return self._sep_pos
+
+    @property
+    def compressed_profile(self) -> memoryview:
+        return memoryview(self.chunk_data)[self._sep_pos + 2 :]
+
+    @compressed_profile.setter
+    def compressed_profile(self, data: Sequence[int]):
+        self.chunk_data[self._sep_pos + 2 :] = data
+
+    @override
+    def verify(self) -> None:
+        type(self).compression_method.verify(self)
+
+
 # Miscellaneous information
 @final
 class BkgdChunk(TypedPngChunk):

@@ -4,11 +4,11 @@ import inspect
 import struct
 from typing import TYPE_CHECKING, Any, overload
 
-if TYPE_CHECKING:
-    from collections.abc import Buffer, Callable
-
 from ._enum import Enum
 from ._error import EnumVerifyError
+
+if TYPE_CHECKING:
+    from collections.abc import Buffer, Callable
 
 
 class _FieldWrapper[C: Buffer, T]:
@@ -16,11 +16,13 @@ class _FieldWrapper[C: Buffer, T]:
         self,
         format: str,
         offset: int,
+        offset_base: Callable[[C], int] = lambda s: 0,
         transform: Callable[[C, Any], T] = lambda s, x: x,
         doc: str | None = None,
     ):
         self.format = format
         self.offset = offset
+        self.offset_base = offset_base
         self.transform = transform
         self.reverse_transform: Callable[[C, T], Any] = lambda c, x: x
         self.condition: Callable[[C], bool] = lambda c: True
@@ -42,7 +44,7 @@ class _FieldWrapper[C: Buffer, T]:
         ret = struct.unpack_from(
             self.format,
             instance,
-            self.offset,
+            self.offset_base(instance) + self.offset,
         )[0]
         return self.transform(instance, ret)
 
@@ -52,7 +54,7 @@ class _FieldWrapper[C: Buffer, T]:
         struct.pack_into(
             self.format,
             instance,
-            self.offset,
+            self.offset_base(instance) + self.offset,
             processed_value,
         )
 
@@ -67,6 +69,10 @@ class _FieldWrapper[C: Buffer, T]:
     def enable_if(self, condition: Callable[[C], bool]) -> Callable[[C], bool]:
         self.condition = condition
         return condition
+
+    def based_on_offset(self, offset_base: Callable[[C], int]) -> Callable[[C], int]:
+        self.offset_base = offset_base
+        return offset_base
 
     def _check_condition(self, instance: C) -> None:
         if not self.condition(instance):
@@ -104,20 +110,14 @@ class field:
     def __call__[C: Buffer, T, R](
         self, method: Callable[[C], T] | Callable[[C, R], T]
     ) -> _FieldWrapper[C, T]:
+        kwargs: dict[str, Any] = {
+            "format": self.format,
+            "offset": self.offset,
+            "doc": method.__doc__,
+        }
         sig = inspect.signature(method)
         n_params = _count_positional_required_params(sig)
-        if n_params == 1:
-            wrapper = _FieldWrapper[C, T](
-                format=self.format,
-                offset=self.offset,
-                doc=method.__doc__,
-            )
-        else:
-            wrapper = _FieldWrapper[C, T](
-                format=self.format,
-                offset=self.offset,
-                doc=method.__doc__,
-                transform=method,  # pyright: ignore[reportArgumentType]
-            )
+        if n_params != 1:
+            kwargs["transform"] = method
 
-        return wrapper
+        return _FieldWrapper[C, T](**kwargs)

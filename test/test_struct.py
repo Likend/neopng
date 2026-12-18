@@ -43,6 +43,43 @@ class Fixture:
     def uint32_conditional_condition(self) -> bool:
         return self.switch
 
+    @field(">B", 0)
+    def field0(self) -> int: ...
+    @field(">B", 1)
+    def field1(self) -> int: ...
+    @field(">B", 2)
+    def field2(self) -> int: ...
+    @field(">B", 3)
+    def field3(self) -> int: ...
+
+    @field0.getter
+    @field1.getter
+    @field2.getter
+    @field3.getter
+    def _field_getter(self, value: int) -> int:
+        return value * 100
+
+    @field0.setter
+    @field1.setter
+    @field2.setter
+    @field3.setter
+    def _field_setter(self, value: int) -> int:
+        return value // 100
+
+    @field0.enable_if
+    @field1.enable_if
+    @field2.enable_if
+    @field3.enable_if
+    def _field_condition(self) -> bool:
+        return self.switch
+
+    @field(">B", 1)
+    def offset_field(self) -> int: ...
+
+    @offset_field.based_on_offset
+    def offset_field_based_offset(self) -> int:
+        return 5
+
 
 def test_field_int():
     cls = Fixture()
@@ -92,3 +129,44 @@ def test_field_condition():
     cls.uint32_conditional = 100
     assert cls.uint32 == cls.uint32_conditional
     assert cls.buffer == bytearray([10, 20, 0, 0, 0, 100, 70, 80])
+
+
+def test_field_chain():
+    cls = Fixture()
+    cls.switch = False
+    with pytest.raises(Exception) as _exeinfo:
+        _ = cls.field0
+    with pytest.raises(Exception) as _exeinfo:
+        _ = cls.field1
+    with pytest.raises(Exception) as _exeinfo:
+        _ = cls.field2
+    with pytest.raises(Exception) as _exeinfo:
+        _ = cls.field3
+    with pytest.raises(Exception) as _exeinfo:
+        cls.field0 = 1
+    with pytest.raises(Exception) as _exeinfo:
+        cls.field1 = 1
+    with pytest.raises(Exception) as _exeinfo:
+        cls.field2 = 1
+    with pytest.raises(Exception) as _exeinfo:
+        cls.field3 = 1
+
+    cls.switch = True
+    assert cls.field0 == 1000
+    assert cls.field1 == 2000
+    assert cls.field2 == 3000
+    assert cls.field3 == 4000
+
+    cls.field0 = 4000
+    cls.field1 = 3000
+    cls.field2 = 2000
+    cls.field3 = 1000
+    assert cls.buffer == bytearray([40, 30, 20, 10, 50, 60, 70, 80])
+
+
+def test_field_offset_base():
+    cls = Fixture()
+    assert cls.offset_field == 70
+
+    cls.offset_field = 7
+    assert cls.buffer == bytearray([10, 20, 30, 40, 50, 60, 7, 80])
