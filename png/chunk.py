@@ -51,7 +51,7 @@ class PngChunkType(bytes):
         return self.decode()
 
     def verify(self):
-        """All charactor should be uppercase or lowercase ISO 646 [ISO646] letters
+        """All character should be uppercase or lowercase ISO 646 [ISO646] letters
         (A-Z or a-z)."""
 
         def is_letter(val: int):
@@ -439,10 +439,10 @@ class IendChunk(TypedPngChunk):
 @final
 class TrnsChunk(TypedPngChunk):
     """The rRNS chunk specifies a transparency information to the image whose
-    color type does not conatins a alpha channel.
+    color type does not contains a alpha channel.
 
     For color type 0 (grayscale), pixels of the specified gray sample value
-    are treated as transparrent (equivalent to alpha value 0), and all other
+    are treated as transparent (equivalent to alpha value 0), and all other
     pixels are treated as fully opaque (equivalent to alpha value 2^bitdepth).
     It contains:
     - Gray sample value  (2 bytes)
@@ -685,7 +685,7 @@ class _KeyValuePairChunk(TypedPngChunk):
     def _update_separator_position(self):
         self._sep_pos = self.chunk_data.find(0)
         if self._sep_pos != -1:
-            raise ValueError("a null seperator should be set inside this chunk")
+            raise ValueError("a null separator should be set inside this chunk")
 
     @TypedPngChunk.chunk_data.setter
     def chunk_data(self, chunk_data: Buffer):
@@ -853,7 +853,7 @@ class SrgbChunk(TypedPngChunk):
             chunk_data = bytearray(1)
         super().__init__(chunk_data)
 
-    class RendereingIntent(Enum):
+    class RenderingIntent(Enum):
         PERCEPTUAL = 0
         """for images preferring good adaptation to the output device gamut at
         the expense of colorimetric accuracy, such as photographs."""
@@ -868,8 +868,8 @@ class SrgbChunk(TypedPngChunk):
         previews of images destined for a different output device (proofs)."""
 
     @field(">B", 0)
-    def rendering_itent(self, value: int) -> RendereingIntent:
-        return self.RendereingIntent(value)
+    def rendering_itent(self, value: int) -> RenderingIntent:
+        return self.RenderingIntent(value)
 
     @override
     def verify(self) -> None:
@@ -960,10 +960,10 @@ class ItxtChunk(_KeyValuePairChunk):
         super()._update_separator_position()
         self._sep_pos2 = self.chunk_data.find(0, self._sep_pos + 3)
         if self._sep_pos2 != -1:
-            raise ValueError("a null seperator should be set inside this chunk")
+            raise ValueError("a null separator should be set inside this chunk")
         self._sep_pos3 = self.chunk_data.find(0, self._sep_pos2 + 1)
         if self._sep_pos3 != -1:
-            raise ValueError("a null seperator should be set inside this chunk")
+            raise ValueError("a null separator should be set inside this chunk")
 
     class CompressionFlag(Enum):
         UNCOMPRESSED = 0
