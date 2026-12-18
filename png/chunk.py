@@ -270,10 +270,8 @@ class IhdrChunk(TypedPngChunk):
 
     @override
     def verify(self) -> None:
-        if len(self.chunk_data) != 13:
-            raise ValueError(
-                f"IHDR chunk size should be 13, but actual {len(self.chunk_data)}"
-            )
+        if self.length != 13:
+            raise ValueError(f"IHDR chunk size should be 13, but actual {self.length}")
         if self.width == 0:
             raise ValueError("width should not be zero")
         if self.height == 0:
@@ -402,7 +400,7 @@ class PtleChunk(TypedPngChunk, Sequence[PtleItem]):
 
     @override
     def verify(self) -> None:
-        if len(self.chunk_data) % 3 != 0:
+        if self.length % 3 != 0:
             raise ValueError("The length of PTLE chunk data should be divided by 3")
         if not 1 <= len(self) <= 256:
             raise ValueError(
@@ -433,17 +431,8 @@ class IendChunk(TypedPngChunk):
 
     @override
     def verify(self) -> None:
-        if len(self.chunk_data) != 0:
+        if self.length != 0:
             raise ValueError("IEND chunk should be empty")
-
-
-_BKGD_LENGTH_MAP = {
-    IhdrChunk.ColorType.INDEXED: 1,
-    IhdrChunk.ColorType.GRAYSCALE: 2,
-    IhdrChunk.ColorType.GRAYSCALE_ALPHA: 2,
-    IhdrChunk.ColorType.RGB: 6,
-    IhdrChunk.ColorType.RGB_ALPHA: 6,
-}
 
 
 # Transparency information
@@ -650,12 +639,11 @@ class ChrmChunk(TypedPngChunk):
 
     @override
     def verify(self) -> None:
-        if len(self.chunk_data) != 32:
-            raise ValueError(
-                f"cHRM chunk size should be 32, but actual {len(self.chunk_data)}"
-            )
+        if self.length != 32:
+            raise ValueError(f"cHRM chunk size should be 32, but actual {self.length}")
 
 
+@final
 class GamaChunk(TypedPngChunk):
     """The gAMA chunk specifies the gamma of the camara that produced the image.
 
@@ -685,19 +673,17 @@ class GamaChunk(TypedPngChunk):
 
     @override
     def verify(self) -> None:
-        if len(self.chunk_data) != 4:
-            raise ValueError(
-                f"gAMA chunk size should be 4, but actual {len(self.chunk_data)}"
-            )
+        if self.length != 4:
+            raise ValueError(f"gAMA chunk size should be 4, but actual {self.length}")
 
 
 @final
 class IccpChunk(TypedPngChunk):
     """The iCCP chunk contains:
-    - Profile name 	        (1-79 bytes) (character string)
-    - Null separator 	    (1 byte)     (null character)
-    - Compression method 	(1 byte)
-    - Compressed profile 	(n bytes)
+    - Profile name          (1-79 bytes) (character string)
+    - Null separator        (1 byte)     (null character)
+    - Compression method    (1 byte)
+    - Compressed profile    (n bytes)
     """
 
     CHUNK_TYPE = PngChunkType(b"iCCP")
@@ -754,6 +740,107 @@ class IccpChunk(TypedPngChunk):
     @override
     def verify(self) -> None:
         type(self).compression_method.verify(self)
+
+
+_SBIT_LENGTH_MAP = {
+    IhdrChunk.ColorType.GRAYSCALE: 1,
+    IhdrChunk.ColorType.GRAYSCALE_ALPHA: 2,
+    IhdrChunk.ColorType.RGB: 3,
+    IhdrChunk.ColorType.RGB_ALPHA: 4,
+}
+
+
+@final
+class SbitChunk(TypedPngChunk):
+    """The sBIT chunk record the original number of significant bit (which can
+    be less than or equal to the sample depth). This allows PNG decoders to
+    recover the original data losslessly even if the data had a sample depth
+    not directly supported by PNG.
+
+    For color type 0 (grayscale), the sBIT chunk contains:
+    - Significant grayscale bits (1 byte)
+
+    For color type 2 (truecolor), the sBIT chunk contains:
+    - Significant red bits       (1 byte)
+    - Significant green bits     (1 byte)
+    - Significant blue bits      (1 byte)
+
+    For color type 4 (grayscale with alpha), the sBIT chunk contains:
+    - Significant grayscale bits (1 byte)
+    - Significant alpha bits     (1 byte)
+
+    For color type 6 (truecolor with alpha), the sBIT chunk contains:
+    - Significant red bits       (1 byte)
+    - Significant green bits     (1 byte)
+    - Significant blue bits      (1 byte)
+    - Significant alpha bits     (1 byte)
+    """
+
+    CHUNK_TYPE = PngChunkType(b"sBIT")
+
+    def __init__(
+        self, color_type: IhdrChunk.ColorType | int, chunk_data: Buffer | None = None
+    ):
+        self.color_type = IhdrChunk.ColorType(color_type)
+        if self.color_type == IhdrChunk.ColorType.INDEXED:
+            raise ValueError("sBIT chunk should not be used for indexed images")
+        if chunk_data is None:
+            chunk_data = bytearray(_SBIT_LENGTH_MAP[self.color_type])
+        super().__init__(chunk_data)
+
+    @field(">B", 0)
+    def grayscale_bits(self) -> int: ...
+
+    @field(">B", 0)
+    def red_bits(self) -> int: ...
+
+    @field(">B", 1)
+    def green_bits(self) -> int: ...
+
+    @field(">B", 2)
+    def blue_bits(self) -> int: ...
+
+    @grayscale_bits.enable_if
+    def _is_grayscale(self) -> bool:
+        return self.color_type.is_grayscale()
+
+    @red_bits.enable_if
+    @green_bits.enable_if
+    @blue_bits.enable_if
+    def _is_truecolor(self) -> bool:
+        return self.color_type.is_truecolor()
+
+    @field(">B", 0)
+    def alpha_bits(self) -> int: ...
+
+    @alpha_bits.enable_if
+    def _is_alpha(self) -> bool:
+        return self.color_type.contains_alpha()
+
+    @alpha_bits.based_on_offset
+    def _alpha_bits_offset(self) -> int:
+        return {
+            IhdrChunk.ColorType.GRAYSCALE_ALPHA: 1,
+            IhdrChunk.ColorType.RGB_ALPHA: 4,
+        }[self.color_type]
+
+    @override
+    def verify(self) -> None:
+        if self.color_type == IhdrChunk.ColorType.INDEXED:
+            raise ValueError("sBIT chunk should not be used for indexed images")
+        if self.length != _SBIT_LENGTH_MAP[self.color_type]:
+            raise ValueError(
+                f"bKGD size should be {_SBIT_LENGTH_MAP[self.color_type]}, but actual {self.length}"
+            )
+
+
+_BKGD_LENGTH_MAP = {
+    IhdrChunk.ColorType.INDEXED: 1,
+    IhdrChunk.ColorType.GRAYSCALE: 2,
+    IhdrChunk.ColorType.GRAYSCALE_ALPHA: 2,
+    IhdrChunk.ColorType.RGB: 6,
+    IhdrChunk.ColorType.RGB_ALPHA: 6,
+}
 
 
 # Miscellaneous information
@@ -818,9 +905,9 @@ class BkgdChunk(TypedPngChunk):
     @override
     def verify(self) -> None:
         expected_length = _BKGD_LENGTH_MAP[self.color_type]
-        if expected_length != len(self.chunk_data):
+        if expected_length != self.length:
             raise ValueError(
-                f"bKGD size should be {expected_length}, but actual {len(self.chunk_data)}"
+                f"bKGD size should be {expected_length}, but actual {self.length}"
             )
 
 
@@ -908,5 +995,5 @@ class HistChunk(TypedPngChunk):
 
     @override
     def verify(self) -> None:
-        if len(self.chunk_data) % 2 != 0:
+        if self.length % 2 != 0:
             raise ValueError("The length of hIST chunk should be divided by 2")
