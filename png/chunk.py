@@ -6,9 +6,9 @@ import abc
 import struct
 import zlib
 from abc import abstractmethod
-from collections.abc import Buffer, Generator, Sequence
+from collections.abc import Buffer, Generator, Iterable, Sequence
 from io import BytesIO
-from typing import BinaryIO, ClassVar, Self, final, overload, override
+from typing import TYPE_CHECKING, BinaryIO, ClassVar, Self, final, overload, override
 
 from .struct import Enum, field
 
@@ -153,7 +153,7 @@ class PngChunk(PngChunkBase):
         return
 
 
-class PngChunkTyped(PngChunkBase):
+class TypedPngChunk(PngChunkBase):
     CHUNK_TYPE: ClassVar[PngChunkType] = NotImplemented
 
     def __init__(self, chunk_data: Buffer):
@@ -186,7 +186,7 @@ class PngChunkTyped(PngChunkBase):
 
 
 @final
-class IhdrChunk(PngChunkTyped):
+class IhdrChunk(TypedPngChunk):
     """IHDR header contains:
 
     - Width              (4 bytes)
@@ -300,10 +300,7 @@ class PtleItem:
     - Greed (1 bytes)
     - Blue  (1 bytes)"""
 
-    def __init__(self, data: bytearray | None = None):
-        if data is None:
-            data = bytearray(3)
-
+    def __init__(self, data: memoryview):
         self._data = data
 
     def get(self) -> tuple[int, int, int]:
@@ -335,35 +332,43 @@ class PtleItem:
 
 @final
 class _PtleView(Sequence[PtleItem]):
-    def __init__(self, data: bytearray, start: int = 0, step: int = 1):
+    def __init__(
+        self, data: memoryview, start: int = 0, stop: int | None = None, step: int = 1
+    ):
         self._data = data
         self._start = start
+        self._stop = stop or len(data) // 3
         self._step = step
 
     @override
     def __len__(self) -> int:
-        return len(self._data) // 3
+        return len(range(self._start, self._stop, self._step))
 
     @overload
     def __getitem__(self, index: int, /) -> PtleItem: ...
 
     @overload
-    def __getitem__(self, index: slice[int | None], /) -> Sequence[PtleItem]: ...
+    def __getitem__(self, index: slice[int | None], /) -> _PtleView: ...
 
     @override
-    def __getitem__(
-        self, index: int | slice[int | None]
-    ) -> PtleItem | Sequence[PtleItem]:
+    def __getitem__(self, index: int | slice[int | None]) -> PtleItem | _PtleView:
         if isinstance(index, int):
+            if index < 0:
+                index += len(self)
+            if not 0 <= index < len(self):
+                raise IndexError(index)
             begin = (self._start + self._step * index) * 3
             return PtleItem(self._data[begin : begin + 3])
-        start = (index.start or 0) + (index.step or 1) * self._start
-        step = (index.step or 1) * self._step
-        return _PtleView(self._data, start, step)
+
+        start, stop, step = index.indices(len(self))
+        start = self._start + self._step * start
+        step = step * self._step
+        stop = self._start + self._step * stop
+        return _PtleView(self._data, start, stop, step)
 
 
 @final
-class PtleChunk(PngChunkTyped, Sequence[PtleItem]):
+class PtleChunk(TypedPngChunk, Sequence[PtleItem]):
     """The PTLE chunk contains from 1 to 256 palette entries.
     Each entry contains 3 bytes as mentioned in ``PtleItem``.
     """
@@ -372,7 +377,7 @@ class PtleChunk(PngChunkTyped, Sequence[PtleItem]):
 
     def __init__(self, chunk_data: Buffer):
         super().__init__(chunk_data)
-        self._view = _PtleView(self._chunk_data)
+        self._view = _PtleView(memoryview(self.chunk_data))
 
     @override
     def __len__(self):
@@ -382,12 +387,10 @@ class PtleChunk(PngChunkTyped, Sequence[PtleItem]):
     def __getitem__(self, index: int, /) -> PtleItem: ...
 
     @overload
-    def __getitem__(self, index: slice[int | None], /) -> Sequence[PtleItem]: ...
+    def __getitem__(self, index: slice[int | None], /) -> _PtleView: ...
 
     @override
-    def __getitem__(
-        self, index: int | slice[int | None]
-    ) -> PtleItem | Sequence[PtleItem]:
+    def __getitem__(self, index: int | slice[int | None]) -> PtleItem | _PtleView:
         return self._view[index]
 
     @override
@@ -401,7 +404,7 @@ class PtleChunk(PngChunkTyped, Sequence[PtleItem]):
 
 
 @final
-class IdatChunk(PngChunkTyped):
+class IdatChunk(TypedPngChunk):
     """A single IDAT chunk contains the whole output datastream of the actual
     image data, or part of that if multiple IDAT chunks are layout consecutively.
     Use ``chunk_data` to get compressed datastream."""
@@ -413,7 +416,7 @@ class IdatChunk(PngChunkTyped):
 
 
 @final
-class IendChunk(PngChunkTyped):
+class IendChunk(TypedPngChunk):
     """The IEND chunk specifies the end of image chunks sequence. It should be empty."""
 
     CHUNK_TYPE = PngChunkType(b"IEND")
@@ -437,7 +440,7 @@ _BKGD_LENGTH_MAP = {
 
 
 @final
-class BkgdChunk(PngChunkTyped):
+class BkgdChunk(TypedPngChunk):
     """The bKGD chunk specifies a default background color to the image.
 
     For the color type 3, the bKGD chunk contains:
@@ -448,7 +451,7 @@ class BkgdChunk(PngChunkTyped):
 
     For color types 2 and 6 (truecolor, with or without apha), bKGD contains:
     - Red           (2 bytes)
-    - Greem         (2 bytes)
+    - Green         (2 bytes)
     - Blue          (2 bytes)
     """
 
@@ -507,3 +510,171 @@ class BkgdChunk(PngChunkTyped):
             raise ValueError(
                 f"bKGD size should be {expected_length}, but actual {len(self.chunk_data)}"
             )
+
+
+@final
+class ChrmChunk(TypedPngChunk):
+    """The cHRM chunk specifies the 1931 CIE x,y chromaticities to indicate a
+    device-independent color space. It is usually peered with a gAMA chunk.
+
+    The chunk contains:
+    - White Point x (4 bytes)
+    - White Point y (4 bytes)
+    - Red x         (4 bytes)
+    - Red y         (4 bytes)
+    - Green x       (4 bytes)
+    - Green y       (4 bytes)
+    - Blue x        (4 bytes)
+    - Blue y        (4 bytes)
+    """
+
+    CHUNK_TYPE = PngChunkType(b"cHRM")
+
+    def __init__(self, chunk_data: Buffer | None = None):
+        if chunk_data is None:
+            chunk_data = bytearray(32)
+        super().__init__(chunk_data)
+
+    @field(">I", 0)
+    def white_point_x(self) -> int: ...
+
+    @field(">I", 4)
+    def white_point_y(self) -> int: ...
+
+    @field(">I", 8)
+    def red_x(self) -> int: ...
+
+    @field(">I", 12)
+    def red_y(self) -> int: ...
+
+    @field(">I", 16)
+    def green_x(self) -> int: ...
+
+    @field(">I", 20)
+    def green_y(self) -> int: ...
+
+    @field(">I", 24)
+    def blue_x(self) -> int: ...
+
+    @field(">I", 28)
+    def blue_y(self) -> int: ...
+
+    @override
+    def verify(self) -> None:
+        if len(self.chunk_data) != 32:
+            raise ValueError(
+                f"cHRM chunk size should be 32, but actual {len(self.chunk_data)}"
+            )
+
+
+class GamaChunk(TypedPngChunk):
+    """The gAMA chunk specifies the gamma of the camara that produced the image.
+
+    The gAMA chunk contains:
+    - Image game (4 bytes)
+    """
+
+    CHUNK_TYPE = PngChunkType(b"gAMA")
+
+    def __init__(self, chunk_data: Buffer | None = None):
+        if chunk_data is None:
+            chunk_data = bytearray(4)
+        super().__init__(chunk_data)
+
+    @field(">I", 0)
+    def image_game(self) -> int: ...
+
+    @override
+    def verify(self) -> None:
+        if len(self.chunk_data) != 4:
+            raise ValueError(
+                f"gAMA chunk size should be 4, but actual {len(self.chunk_data)}"
+            )
+
+
+@final
+class _HistView(Sequence[int]):
+    def __init__(
+        self, data: memoryview, start: int = 0, stop: int | None = None, step: int = 1
+    ):
+        self._data = data
+        self._start = start
+        self._stop = stop or len(data) // 2
+        self._step = step
+
+    @override
+    def __len__(self) -> int:
+        return len(range(self._start, self._stop, self._step))
+
+    @overload
+    def __getitem__(self, index: int, /) -> int: ...
+
+    @overload
+    def __getitem__(self, index: slice[int | None], /) -> _HistView: ...
+
+    @override
+    def __getitem__(self, index: int | slice[int | None]) -> int | _HistView:
+        if isinstance(index, int):
+            if index < 0:
+                index += len(self)
+            if not 0 <= index < len(self):
+                raise IndexError(index)
+            begin = (self._start + self._step * index) * 2
+            return struct.unpack_from(">H", self._data, begin)[0]
+
+        start, stop, step = index.indices(len(self))
+        start = self._start + self._step * start
+        stop = self._start + self._step * stop
+        step = step * self._step
+        return _HistView(self._data, start, stop, step)
+
+    @overload
+    def __setitem__(self, index: int, value: int, /) -> None: ...
+    @overload
+    def __setitem__(
+        self, index: slice[int | None], value: Iterable[int], /
+    ) -> None: ...
+
+    def __setitem__(
+        self, index: int | slice[int | None], value: int | Iterable[int], /
+    ) -> None:
+        if isinstance(index, int):
+            if index < 0:
+                index += len(self)
+            if not 0 <= index < len(self):
+                raise IndexError(index)
+            begin = (self._start + self._step * index) * 2
+            struct.pack_into(">H", self._data, begin, value)
+            return
+        view = self[index]
+        if TYPE_CHECKING:
+            assert isinstance(value, Iterable)
+        for i, item in zip(range(len(view)), value):
+            view[i] = item
+
+
+class HistChunk(TypedPngChunk):
+    """The hIST chunk specifies the histogram information of image, which
+    indicate the approximate usage frequency of each color in the color
+    palette.
+
+    The hIST chunk contains a sequence of 2-byte unsigned integers, with
+    exactly one entry for each entry in the PLTE chunk.
+
+    Histogram entries are approximate except that a zero entry means that
+    corresponding palette entry is never used in the image, otherwise a nonzero
+    entry is required.
+    """
+
+    CHUNK_TYPE = PngChunkType(b"hIST")
+
+    def __init__(self, chunk_data: Buffer):
+        super().__init__(chunk_data)
+
+    def histogram_info(self) -> _HistView:
+        return _HistView(memoryview(self.chunk_data))
+
+    @override
+    def verify(self) -> None:
+        if len(self.chunk_data) % 2 != 0:
+            raise ValueError("The length of hIST chunk should be divided by 2")
