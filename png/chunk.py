@@ -834,6 +834,44 @@ class SbitChunk(TypedPngChunk):
             )
 
 
+@final
+class SrgbChunk(TypedPngChunk):
+    """THe sRGB chunk contains:
+    - Rendering intent (1 byte)
+    """
+
+    CHUNK_TYPE = PngChunkType(b"sRGB")
+
+    def __init__(self, chunk_data: Buffer | None = None):
+        if chunk_data is None:
+            chunk_data = bytearray(1)
+        super().__init__(chunk_data)
+
+    class RendereingIntent(Enum):
+        PERCEPTUAL = 0
+        """for images preferring good adaptation to the output device gamut at
+        the expense of colorimetric accuracy, such as photographs."""
+        RELATIVE_COLORIMETRIC = 1
+        """for images requiring color appearance matching (relative to the
+        output device white point), such as logos. """
+        SATURATION = 2
+        """for images preferring preservation of saturation at the expense of
+        hue and lightness, such as charts and graphs."""
+        ABSOLUTE_COLORIMETRIC = 3
+        """for images requiring preservation of absolute colorimetry, such as
+        previews of images destined for a different output device (proofs)."""
+
+    @field(">B", 0)
+    def rendering_itent(self, value: int) -> RendereingIntent:
+        return self.RendereingIntent(value)
+
+    @override
+    def verify(self) -> None:
+        if self.length != 1:
+            raise ValueError(f"sRGB chunk size should be 1, but actual {self.length}")
+        type(self).rendering_itent.verify(self)
+
+
 _BKGD_LENGTH_MAP = {
     IhdrChunk.ColorType.INDEXED: 1,
     IhdrChunk.ColorType.GRAYSCALE: 2,
