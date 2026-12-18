@@ -677,8 +677,41 @@ class GamaChunk(TypedPngChunk):
             raise ValueError(f"gAMA chunk size should be 4, but actual {self.length}")
 
 
+class _KeyValuePairChunk(TypedPngChunk):
+    def __init__(self, chunk_data: Buffer):
+        super().__init__(chunk_data)
+        self._update_separator_position()
+
+    def _update_separator_position(self):
+        self._sep_pos = self.chunk_data.find(0)
+        if self._sep_pos != -1:
+            raise ValueError("a null seperator should be set inside this chunk")
+
+    @TypedPngChunk.chunk_data.setter
+    def chunk_data(self, chunk_data: Buffer):
+        self._chunk_data = bytearray(chunk_data)
+        self._update_separator_position()
+
+    @property
+    def keyword_raw(self) -> memoryview:
+        return memoryview(self.chunk_data)[: self._sep_pos]
+
+    @keyword_raw.setter
+    def keyword_raw(self, data: Sequence[int]):
+        self.chunk_data[: self._sep_pos] = data
+        self._sep_pos = len(data)
+
+    @property
+    def keyword(self) -> str:
+        return bytes(self.keyword_raw).decode(encoding="latin-1")
+
+    @keyword.setter
+    def keyword(self, data: str):
+        self.keyword_raw = data.encode(encoding="latin-1")
+
+
 @final
-class IccpChunk(TypedPngChunk):
+class IccpChunk(_KeyValuePairChunk):
     """The iCCP chunk contains:
     - Profile name          (1-79 bytes) (character string)
     - Null separator        (1 byte)     (null character)
@@ -688,35 +721,8 @@ class IccpChunk(TypedPngChunk):
 
     CHUNK_TYPE = PngChunkType(b"iCCP")
 
-    def __init__(self, chunk_data: Buffer):
-        super().__init__(chunk_data)
-        self._update_separator_position()
-
-    def _update_separator_position(self):
-        self._sep_pos = self.chunk_data.find(0)
-        if self._sep_pos != -1:
-            raise ValueError("a null seperator should be set inside iCCP chunk")
-
-    @TypedPngChunk.chunk_data.setter
-    def chunk_data(self, chunk_data: Buffer):
-        self._chunk_data = bytearray(chunk_data)
-        self._update_separator_position()
-
-    @property
-    def profile_name_raw(self) -> memoryview:
-        return memoryview(self.chunk_data)[: self._sep_pos]
-
-    @property
-    def profile_name(self) -> str:
-        name = self.profile_name_raw
-        return bytes(name).decode(encoding="latin-1")
-
-    @profile_name.setter
-    def profile_name(self, data: Sequence[int] | str):
-        if isinstance(data, str):
-            data = data.encode(encoding="latin-1")
-        self.chunk_data[: self._sep_pos] = data
-        self._sep_pos = len(data)
+    profile_name_raw = _KeyValuePairChunk.keyword_raw
+    profile_name = _KeyValuePairChunk.keyword
 
     class CompressionMethod(Enum):
         FLATE = 0
@@ -870,6 +876,176 @@ class SrgbChunk(TypedPngChunk):
         if self.length != 1:
             raise ValueError(f"sRGB chunk size should be 1, but actual {self.length}")
         type(self).rendering_itent.verify(self)
+
+
+# Textual information
+@final
+class IextChunk(_KeyValuePairChunk):
+    """The iEXt chunk contains a keyword and a text string:
+    - Keyword        (1-79 bytes) character string)
+    - Null separator (1 byte)     null character)
+    - Text string    (n bytes)    character string)
+    """
+
+    CHUNK_TYPE = PngChunkType(b"iEXt")
+
+    @property
+    def text_raw(self) -> memoryview:
+        return memoryview(self.chunk_data)[self._sep_pos + 1 :]
+
+    @text_raw.setter
+    def text_raw(self, data: Sequence[int]):
+        self.chunk_data[self._sep_pos + 1 :] = data
+
+    @property
+    def text(self) -> str:
+        return bytes(self.text_raw).decode(encoding="latin-1")
+
+    @text.setter
+    def text(self, data: str):
+        self.text_raw = data.encode(encoding="latin-1")
+
+
+@final
+class ZtxtChunk(_KeyValuePairChunk):
+    """The zTXt and tEXtc chunks are semantically equivalent.
+
+    A zTXt chunk contains:
+    - Keyword                    (1-79 bytes) (character string)
+    - Null separator             (1 byte)     (null character)
+    - Compression method         (1 byte)
+    - Compressed text datastream (n bytes)
+    """
+
+    CHUNK_TYPE = PngChunkType(b"zTXt")
+
+    class CompressionMethod(Enum):
+        FLATE = 0
+
+    @field(">B", 1)
+    def compression_method(self, value: int) -> CompressionMethod:
+        return self.CompressionMethod(value)
+
+    @compression_method.based_on_offset
+    def _offset_based(self) -> int:
+        return self._sep_pos
+
+    @property
+    def compressed_text(self) -> memoryview:
+        return memoryview(self.chunk_data)[self._sep_pos + 2 :]
+
+    @compressed_text.setter
+    def compressed_text(self, data: Sequence[int]):
+        self.chunk_data[self._sep_pos + 2 :] = data
+
+    @property
+    def text(self) -> str:
+        return zlib.decompress(self.compressed_text).decode(encoding="latin-1")
+
+    @text.setter
+    def text(self, data: str):
+        self.compression_text = zlib.compress(data.encode(encoding="latin-1"))
+
+    @override
+    def verify(self) -> None:
+        type(self).compression_method.verify(self)
+
+
+@final
+class ItxtChunk(_KeyValuePairChunk):
+    CHUNK_TYPE = PngChunkType(b"iTXt")
+
+    @override
+    def _update_separator_position(self):
+        super()._update_separator_position()
+        self._sep_pos2 = self.chunk_data.find(0, self._sep_pos + 3)
+        if self._sep_pos2 != -1:
+            raise ValueError("a null seperator should be set inside this chunk")
+        self._sep_pos3 = self.chunk_data.find(0, self._sep_pos2 + 1)
+        if self._sep_pos3 != -1:
+            raise ValueError("a null seperator should be set inside this chunk")
+
+    class CompressionFlag(Enum):
+        UNCOMPRESSED = 0
+        COMPRESSED = 1
+
+    class CompressionMethod(Enum):
+        FLATE = 0
+
+    @field(">B", 1)
+    def compression_flag(self, value: int) -> CompressionFlag:
+        return self.CompressionFlag(value)
+
+    @field(">B", 2)
+    def compression_method(self, value: int) -> CompressionMethod:
+        return self.CompressionMethod(value)
+
+    @compression_flag.based_on_offset
+    @compression_method.based_on_offset
+    def _offset1(self) -> int:
+        return self._sep_pos
+
+    @property
+    def language_tag_raw(self) -> memoryview:
+        return memoryview(self.chunk_data)[self._sep_pos + 3 : self._sep_pos2]
+
+    @language_tag_raw.setter
+    def language_tag_raw(self, data: Sequence[int]):
+        self.chunk_data[self._sep_pos + 3 : self._sep_pos2] = data
+        self._sep_pos2 = self._sep_pos + 3 + len(data)
+
+    @property
+    def language_tag(self) -> str:
+        return bytes(self.language_tag_raw).decode(encoding="latin-1")
+
+    @language_tag.setter
+    def language_tag(self, data: str):
+        self.language_tag_raw = data.encode(encoding="latin-1")
+
+    @property
+    def translated_keyword_raw(self) -> memoryview:
+        return memoryview(self.chunk_data)[self._sep_pos2 + 1 : self._sep_pos3]
+
+    @translated_keyword_raw.setter
+    def translated_keyword_raw(self, data: Sequence[int]):
+        self.chunk_data[self._sep_pos2 + 1 : self._sep_pos3] = data
+        self._sep_pos3 = self._sep_pos2 + 1 + len(data)
+
+    @property
+    def translated_keyword(self) -> str:
+        return bytes(self.translated_keyword_raw).decode(encoding="utf-8")
+
+    @translated_keyword.setter
+    def translated_keyword(self, data: str):
+        self.translated_keyword_raw = data.encode(encoding="utf-8")
+
+    @property
+    def text_raw(self) -> memoryview:
+        return memoryview(self.chunk_data)[self._sep_pos3 + 1 :]
+
+    @text_raw.setter
+    def text_raw(self, data: Sequence[int]):
+        self.chunk_data[self._sep_pos3 + 1 :] = data
+
+    @property
+    def text(self) -> str:
+        if self.compression_flag == self.CompressionFlag.COMPRESSED:
+            if self.compression_method != self.CompressionMethod.FLATE:
+                raise ValueError("Un supported compression method")
+            bin = zlib.decompress(self.text_raw)
+        else:
+            bin = bytes(self.text_raw)
+        return bin.decode(encoding="utf-8")
+
+    @text.setter
+    def text(self, data: str):
+        bin = data.encode(encoding="utf-8")
+        if self.compression_flag == self.CompressionFlag.COMPRESSED:
+            if self.compression_method != self.CompressionMethod.FLATE:
+                raise ValueError("Un supported compression method")
+            self.text_raw = zlib.compress(bin)
+            return
+        self.text_raw = bin
 
 
 _BKGD_LENGTH_MAP = {
