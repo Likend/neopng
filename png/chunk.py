@@ -1,14 +1,21 @@
-"""PNG 数据块（chunk）的构造与序列化。"""
-
 from __future__ import annotations
 
 import abc
 import struct
 import zlib
 from abc import abstractmethod
-from collections.abc import Buffer, Generator, Iterable, Sequence
+from collections.abc import Buffer, Generator, Iterable, MutableSequence, Sequence
 from io import BytesIO
-from typing import TYPE_CHECKING, BinaryIO, ClassVar, Self, final, overload, override
+from typing import (
+    TYPE_CHECKING,
+    BinaryIO,
+    ClassVar,
+    Literal,
+    Self,
+    final,
+    overload,
+    override,
+)
 
 from .struct import Enum, field
 
@@ -439,6 +446,252 @@ _BKGD_LENGTH_MAP = {
 }
 
 
+# Transparency information
+@final
+class TrnsChunk(TypedPngChunk):
+    """The rRNS chunk specifies a transparency information to the image whose
+    color type does not conatins a alpha channel.
+
+    For color type 0 (grayscale), pixels of the specified gray sample value
+    are treated as transparrent (equivalent to alpha value 0), and all other
+    pixels are treated as fully opaque (equivalent to alpha value 2^bitdepth).
+    It contains:
+    - Gray sample value  (2 bytes)
+
+    For color type 2 (truecolor), the rRNS chunk performs a similar function
+    as the color type 0, where the pixels of the specified RGB samples value
+    are transparent while others are opaque. It contains:
+    - Red sample value   (2 bytes)
+    - Blue sample value  (2 bytes)
+    - Green sample value (2 bytes)
+
+    For color type 3 (indexed-color), the tRNS chunk contains a series of
+    one-byte alpha values, corresponding to entries in the PLTE chunk. Each
+    entry indicates that pixels of the corresponding palette index shall be
+    treated as having the specified alpha value. It should not contains more
+    values than there are palette entries, but it could have fewer values,
+    which means the alpha value for remaining palette entries is assumed to be
+    255.
+
+    A tRNS chunk shall not appear for color types 4 and 6, since a full alpha
+    channel is already present in those cases.
+    """
+
+    CHUNK_TYPE = PngChunkType(b"tRNS")
+
+    @overload
+    def __init__(
+        self,
+        color_type: Literal[
+            IhdrChunk.ColorType.GRAYSCALE, IhdrChunk.ColorType.RGB, 0, 2
+        ],
+        chunk_data: Buffer | None = None,
+    ) -> None: ...
+
+    @overload
+    def __init__(
+        self,
+        color_type: Literal[IhdrChunk.ColorType.INDEXED, 3],
+        chunk_data: Buffer,
+    ) -> None: ...
+
+    def __init__(
+        self, color_type: IhdrChunk.ColorType | int, chunk_data: Buffer | None = None
+    ) -> None:
+        self.color_type = IhdrChunk.ColorType(color_type)
+        if self.chunk_type in [
+            IhdrChunk.ColorType.GRAYSCALE_ALPHA,
+            IhdrChunk.ColorType.RGB_ALPHA,
+        ]:
+            raise ValueError("tRNS chunk should not appear for color type 4 and 6")
+        if chunk_data is None:
+            match self.color_type:
+                case IhdrChunk.ColorType.GRAYSCALE:
+                    chunk_data = bytearray(2)
+                case IhdrChunk.ColorType.RGB:
+                    chunk_data = bytearray(6)
+                case IhdrChunk.ColorType.INDEXED:
+                    raise ValueError(
+                        "tRNS chunk for a indexed image should provide specific chunk data"
+                    )
+                case _:
+                    pass
+        assert chunk_data is not None
+        super().__init__(chunk_data)
+
+    # For color type 3 (indexed color)
+    def palette(self) -> MutableSequence[int]:
+        if self.color_type != IhdrChunk.ColorType.INDEXED:
+            raise ValueError(
+                "this method should not be called since image is not indexed"
+            )
+        return self.chunk_data
+
+    # For color types 0 (grayscale)
+    @field(">H", 0)
+    def gray(self) -> int: ...
+
+    @gray.enable_if
+    def is_gray(self) -> bool:
+        return self.color_type == IhdrChunk.ColorType.GRAYSCALE
+
+    # For color types 2 (truecolor)
+    @field(">H", 0)
+    def red(self) -> int: ...
+
+    @field(">H", 2)
+    def green(self) -> int: ...
+
+    @field(">H", 4)
+    def blue(self) -> int: ...
+
+    @red.enable_if
+    @green.enable_if
+    @blue.enable_if
+    def is_truecolor(self) -> bool:
+        return self.color_type == IhdrChunk.ColorType.RGB
+
+
+# Color space information
+@final
+class ChrmChunk(TypedPngChunk):
+    """The cHRM chunk specifies the 1931 CIE x,y chromaticities to indicate a
+    device-independent color space. It is usually peered with a gAMA chunk.
+
+    The chunk contains:
+    - White Point x (4 bytes)
+    - White Point y (4 bytes)
+    - Red x         (4 bytes)
+    - Red y         (4 bytes)
+    - Green x       (4 bytes)
+    - Green y       (4 bytes)
+    - Blue x        (4 bytes)
+    - Blue y        (4 bytes)
+
+    Each field represent the value times  100000.
+    """
+
+    CHUNK_TYPE = PngChunkType(b"cHRM")
+
+    def __init__(self, chunk_data: Buffer | None = None):
+        if chunk_data is None:
+            chunk_data = bytearray(32)
+        super().__init__(chunk_data)
+
+    @field(">I", 0)
+    def white_point_x_raw(self) -> int: ...
+
+    @field(">I", 4)
+    def white_point_y_raw(self) -> int: ...
+
+    @field(">I", 8)
+    def red_x_raw(self) -> int: ...
+
+    @field(">I", 12)
+    def red_y_raw(self) -> int: ...
+
+    @field(">I", 16)
+    def green_x_raw(self) -> int: ...
+
+    @field(">I", 20)
+    def green_y_raw(self) -> int: ...
+
+    @field(">I", 24)
+    def blue_x_raw(self) -> int: ...
+
+    @field(">I", 28)
+    def blue_y_raw(self) -> int: ...
+
+    @field(">I", 0)
+    def white_point_x(self) -> float: ...
+
+    @field(">I", 4)
+    def white_point_y(self) -> float: ...
+
+    @field(">I", 8)
+    def red_x(self) -> float: ...
+
+    @field(">I", 12)
+    def red_y(self) -> float: ...
+
+    @field(">I", 16)
+    def green_x(self) -> float: ...
+
+    @field(">I", 20)
+    def green_y(self) -> float: ...
+
+    @field(">I", 24)
+    def blue_x(self) -> float: ...
+
+    @field(">I", 28)
+    def blue_y(self) -> float: ...
+
+    @white_point_x.getter
+    @white_point_y.getter
+    @red_x.getter
+    @red_y.getter
+    @green_x.getter
+    @green_y.getter
+    @blue_x.getter
+    @blue_y.getter
+    def _getter(self, value: int) -> float:
+        return value / 100000
+
+    @white_point_x.setter
+    @white_point_y.setter
+    @red_x.setter
+    @red_y.setter
+    @green_x.setter
+    @green_y.setter
+    @blue_x.setter
+    @blue_y.setter
+    def _setter(self, value: float) -> int:
+        return int(value * 100000)
+
+    @override
+    def verify(self) -> None:
+        if len(self.chunk_data) != 32:
+            raise ValueError(
+                f"cHRM chunk size should be 32, but actual {len(self.chunk_data)}"
+            )
+
+
+class GamaChunk(TypedPngChunk):
+    """The gAMA chunk specifies the gamma of the camara that produced the image.
+
+    The gAMA chunk contains:
+    - Image gamma (4 bytes)
+
+    The field represent the gamma value times 100000.
+    """
+
+    CHUNK_TYPE = PngChunkType(b"gAMA")
+
+    def __init__(self, chunk_data: Buffer | None = None):
+        if chunk_data is None:
+            chunk_data = bytearray(4)
+        super().__init__(chunk_data)
+
+    @field(">I", 0)
+    def image_gamma_raw(self) -> int: ...
+
+    @field(">I", 0)
+    def image_gamma(self, value: int) -> float:
+        return value / 100000
+
+    @image_gamma.setter
+    def _image_gamma_setter(self, value: float) -> int:
+        return int(value * 100000)
+
+    @override
+    def verify(self) -> None:
+        if len(self.chunk_data) != 4:
+            raise ValueError(
+                f"gAMA chunk size should be 4, but actual {len(self.chunk_data)}"
+            )
+
+
+# Miscellaneous information
 @final
 class BkgdChunk(TypedPngChunk):
     """The bKGD chunk specifies a default background color to the image.
@@ -470,7 +723,7 @@ class BkgdChunk(TypedPngChunk):
     def palette(self) -> int: ...
 
     @palette.enable_if
-    def palette_condition(self) -> bool:
+    def is_palette(self) -> bool:
         return self.color_type.is_indexed()
 
     # For color types 0 and 4 (grayscale, with or without apha)
@@ -478,29 +731,23 @@ class BkgdChunk(TypedPngChunk):
     def gray(self) -> int: ...
 
     @gray.enable_if
-    def gray_condition(self) -> bool:
+    def is_gray(self) -> bool:
         return self.color_type.is_grayscale()
 
     # For color types 2 and 6 (truecolor, with or without alpha)
     @field(">H", 0)
     def red(self) -> int: ...
 
-    @red.enable_if
-    def red_condition(self) -> bool:
-        return self.color_type.is_truecolor()
-
     @field(">H", 2)
     def green(self) -> int: ...
-
-    @green.enable_if
-    def green_condition(self) -> bool:
-        return self.color_type.is_truecolor()
 
     @field(">H", 4)
     def blue(self) -> int: ...
 
+    @red.enable_if
+    @green.enable_if
     @blue.enable_if
-    def blue_condition(self) -> bool:
+    def is_truecolor(self) -> bool:
         return self.color_type.is_truecolor()
 
     @override
@@ -509,86 +756,6 @@ class BkgdChunk(TypedPngChunk):
         if expected_length != len(self.chunk_data):
             raise ValueError(
                 f"bKGD size should be {expected_length}, but actual {len(self.chunk_data)}"
-            )
-
-
-@final
-class ChrmChunk(TypedPngChunk):
-    """The cHRM chunk specifies the 1931 CIE x,y chromaticities to indicate a
-    device-independent color space. It is usually peered with a gAMA chunk.
-
-    The chunk contains:
-    - White Point x (4 bytes)
-    - White Point y (4 bytes)
-    - Red x         (4 bytes)
-    - Red y         (4 bytes)
-    - Green x       (4 bytes)
-    - Green y       (4 bytes)
-    - Blue x        (4 bytes)
-    - Blue y        (4 bytes)
-    """
-
-    CHUNK_TYPE = PngChunkType(b"cHRM")
-
-    def __init__(self, chunk_data: Buffer | None = None):
-        if chunk_data is None:
-            chunk_data = bytearray(32)
-        super().__init__(chunk_data)
-
-    @field(">I", 0)
-    def white_point_x(self) -> int: ...
-
-    @field(">I", 4)
-    def white_point_y(self) -> int: ...
-
-    @field(">I", 8)
-    def red_x(self) -> int: ...
-
-    @field(">I", 12)
-    def red_y(self) -> int: ...
-
-    @field(">I", 16)
-    def green_x(self) -> int: ...
-
-    @field(">I", 20)
-    def green_y(self) -> int: ...
-
-    @field(">I", 24)
-    def blue_x(self) -> int: ...
-
-    @field(">I", 28)
-    def blue_y(self) -> int: ...
-
-    @override
-    def verify(self) -> None:
-        if len(self.chunk_data) != 32:
-            raise ValueError(
-                f"cHRM chunk size should be 32, but actual {len(self.chunk_data)}"
-            )
-
-
-class GamaChunk(TypedPngChunk):
-    """The gAMA chunk specifies the gamma of the camara that produced the image.
-
-    The gAMA chunk contains:
-    - Image game (4 bytes)
-    """
-
-    CHUNK_TYPE = PngChunkType(b"gAMA")
-
-    def __init__(self, chunk_data: Buffer | None = None):
-        if chunk_data is None:
-            chunk_data = bytearray(4)
-        super().__init__(chunk_data)
-
-    @field(">I", 0)
-    def image_game(self) -> int: ...
-
-    @override
-    def verify(self) -> None:
-        if len(self.chunk_data) != 4:
-            raise ValueError(
-                f"gAMA chunk size should be 4, but actual {len(self.chunk_data)}"
             )
 
 

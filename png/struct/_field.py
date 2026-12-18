@@ -56,11 +56,17 @@ class _FieldWrapper[C: Buffer, T]:
             processed_value,
         )
 
-    def setter(self, reverse_transform: Callable[[C, T], Any]):
-        self.reverse_transform = reverse_transform
+    def getter(self, transform: Callable[[C, Any], T]) -> Callable[[C, Any], T]:
+        self.transform = transform
+        return transform
 
-    def enable_if(self, condition: Callable[[C], bool]):
+    def setter(self, reverse_transform: Callable[[C, T], Any]) -> Callable[[C, T], Any]:
+        self.reverse_transform = reverse_transform
+        return reverse_transform
+
+    def enable_if(self, condition: Callable[[C], bool]) -> Callable[[C], bool]:
         self.condition = condition
+        return condition
 
     def _check_condition(self, instance: C) -> None:
         if not self.condition(instance):
