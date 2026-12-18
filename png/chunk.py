@@ -1186,6 +1186,7 @@ class _HistView(Sequence[int]):
             view[i] = item
 
 
+@final
 class HistChunk(TypedPngChunk):
     """The hIST chunk specifies the histogram information of image, which
     indicate the approximate usage frequency of each color in the color
@@ -1211,3 +1212,40 @@ class HistChunk(TypedPngChunk):
     def verify(self) -> None:
         if self.length % 2 != 0:
             raise ValueError("The length of hIST chunk should be divided by 2")
+
+
+@final
+class PhysChunk(TypedPngChunk):
+    """The pHYs chunk specifies the intended pixel size or aspect ratio for
+    display of the image. It contains:
+    - Pixels per unit, X axis (4 bytes)
+    - Pixels per unit, Y axis (4 bytes)
+    - Unit specifier          (1 byte)
+    """
+
+    CHUNK_TYPE = PngChunkType(b"pHYs")
+
+    def __init__(self, chunk_data: Buffer | None = None):
+        if chunk_data is None:
+            chunk_data = bytearray(9)
+        super().__init__(chunk_data)
+
+    @field(">I", 0)
+    def pixels_per_unit_x(self) -> int: ...
+
+    @field(">I", 4)
+    def pixels_per_unit_y(self) -> int: ...
+
+    class UnitSpecifier(Enum):
+        UNKNOWN = 0
+        METER = 1
+
+    @field(">B", 9)
+    def unit(self, value: int) -> UnitSpecifier:
+        return self.UnitSpecifier(value)
+
+    @override
+    def verify(self) -> None:
+        if self.length != 9:
+            raise ValueError(f"pHYs size should be 9, but actual {self.length}")
+        type(self).unit.verify(self)
