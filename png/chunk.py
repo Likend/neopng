@@ -880,14 +880,14 @@ class SrgbChunk(TypedPngChunk):
 
 # Textual information
 @final
-class IextChunk(_KeyValuePairChunk):
+class TextChunk(_KeyValuePairChunk):
     """The iEXt chunk contains a keyword and a text string:
     - Keyword        (1-79 bytes) character string)
     - Null separator (1 byte)     null character)
     - Text string    (n bytes)    character string)
     """
 
-    CHUNK_TYPE = PngChunkType(b"iEXt")
+    CHUNK_TYPE = PngChunkType(b"tEXt")
 
     @property
     def text_raw(self) -> memoryview:
@@ -1031,7 +1031,7 @@ class ItxtChunk(_KeyValuePairChunk):
     def text(self) -> str:
         if self.compression_flag == self.CompressionFlag.COMPRESSED:
             if self.compression_method != self.CompressionMethod.FLATE:
-                raise ValueError("Un supported compression method")
+                raise ValueError("Unsupported compression method")
             bin = zlib.decompress(self.text_raw)
         else:
             bin = bytes(self.text_raw)
@@ -1042,7 +1042,7 @@ class ItxtChunk(_KeyValuePairChunk):
         bin = data.encode(encoding="utf-8")
         if self.compression_flag == self.CompressionFlag.COMPRESSED:
             if self.compression_method != self.CompressionMethod.FLATE:
-                raise ValueError("Un supported compression method")
+                raise ValueError("Unsupported compression method")
             self.text_raw = zlib.compress(bin)
             return
         self.text_raw = bin
