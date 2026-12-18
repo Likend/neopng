@@ -1249,3 +1249,47 @@ class PhysChunk(TypedPngChunk):
         if self.length != 9:
             raise ValueError(f"pHYs size should be 9, but actual {self.length}")
         type(self).unit.verify(self)
+
+
+# Time stamp information
+@final
+class TimeChunk(TypedPngChunk):
+    """The tIME chunk record the time of the last image modification, it
+    contains:
+    - Year   (2 bytes)
+    - Month  (1 byte)
+    - Day    (1 byte)
+    - Hour   (1 byte)
+    - Minute (1 byte)
+    - Second (1 byte)
+
+    The timestamp is recorded in UTC timezone.
+    """
+
+    def __init__(self, chunk_data: Buffer | None = None):
+        if chunk_data is None:
+            chunk_data = bytearray(7)
+        super().__init__(chunk_data)
+
+    @field(">H", 0)
+    def year(self) -> int: ...
+
+    @field(">B", 2)
+    def month(self) -> int: ...
+
+    @field(">B", 3)
+    def day(self) -> int: ...
+
+    @field(">B", 4)
+    def hour(self) -> int: ...
+
+    @field(">B", 5)
+    def minute(self) -> int: ...
+
+    @field(">B", 6)
+    def second(self) -> int: ...
+
+    @override
+    def verify(self) -> None:
+        if self.length != 7:
+            raise ValueError(f"tIME chunk size should be 7, but actual {self.length}")
