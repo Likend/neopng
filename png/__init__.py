@@ -1,7 +1,3 @@
-"""PNG 图片解析与重建。"""
+from ._png import PngFile
 
-from .chunk import PngChunk
-from .color import ColorType
-from .info import PngInfo
-
-__all__ = ["ColorType", "PngChunk", "PngInfo"]
+__all__ = ["PngFile"]

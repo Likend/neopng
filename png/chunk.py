@@ -63,7 +63,7 @@ class PngChunkType(bytes):
             raise ValueError("ChunkType should be A-Z or a-z")
 
 
-class PngChunkBase(abc.ABC):
+class PngChunk(abc.ABC):
     @property
     @abstractmethod
     def chunk_type(self) -> PngChunkType: ...
@@ -102,7 +102,7 @@ class PngChunkBase(abc.ABC):
         return self.chunk_data.__buffer__(flags)
 
 
-class PngChunk(PngChunkBase):
+class GenericPngChunk(PngChunk):
     """Each chunk consists of four parts:
 
     - Length (4-byte): the length of Chunk Data
@@ -160,8 +160,9 @@ class PngChunk(PngChunkBase):
         return
 
 
-class TypedPngChunk(PngChunkBase):
+class TypedPngChunk(PngChunk):
     CHUNK_TYPE: ClassVar[PngChunkType] = NotImplemented
+    # REGISTERED_CHUNK: ClassVar[dict[PngChunkType, type[TypedPngChunk]]] = {}
 
     def __init__(self, chunk_data: Buffer):
         self.chunk_data = chunk_data
@@ -173,6 +174,8 @@ class TypedPngChunk(PngChunkBase):
             raise NotImplementedError(
                 f"CHUNK_TYPE is not defined in subclass of {cls.__name__}"
             )
+
+        # cls.REGISTERED_CHUNK[cls.CHUNK_TYPE] = cls
 
     @property
     @override
@@ -481,6 +484,13 @@ class TrnsChunk(TypedPngChunk):
     def __init__(
         self,
         color_type: Literal[IhdrChunk.ColorType.INDEXED, 3],
+        chunk_data: Buffer,
+    ) -> None: ...
+
+    @overload
+    def __init__(
+        self,
+        color_type: IhdrChunk.ColorType | int,
         chunk_data: Buffer,
     ) -> None: ...
 
