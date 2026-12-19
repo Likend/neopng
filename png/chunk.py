@@ -170,10 +170,10 @@ class TypedPngChunk(PngChunk):
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
 
-        if cls.CHUNK_TYPE is NotImplemented:
-            raise NotImplementedError(
-                f"CHUNK_TYPE is not defined in subclass of {cls.__name__}"
-            )
+        # if cls.CHUNK_TYPE is NotImplemented:
+        #     raise NotImplementedError(
+        #         f"CHUNK_TYPE is not defined in subclass of {cls.__name__}"
+        #     )
 
         # cls.REGISTERED_CHUNK[cls.CHUNK_TYPE] = cls
 

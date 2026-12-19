@@ -1,5 +1,8 @@
+from __future__ import annotations
+
 import logging
-from typing import BinaryIO, cast
+from collections.abc import Sequence
+from typing import BinaryIO, overload
 
 from multicollections import MultiDict
 
@@ -45,11 +48,29 @@ class PngFile:
         ihdr = self.get_chunk(IhdrChunk)
         return ihdr.width, ihdr.height
 
-    def get_chunk[C: TypedPngChunk](self, ty: type[C]) -> C:
-        return cast(C, self.chunks[ty.CHUNK_TYPE])
+    @overload
+    def get_chunk(self, ty: PngChunkType) -> PngChunk: ...
 
-    def get_all_chunks[C: TypedPngChunk](self, ty: type[C]) -> list[C]:
-        return cast(list[C], self.chunks.getall(ty.CHUNK_TYPE))
+    @overload
+    def get_chunk[C: TypedPngChunk](self, ty: type[C]) -> C: ...
+
+    def get_chunk(self, ty: PngChunkType | type[TypedPngChunk]) -> PngChunk:
+        if isinstance(ty, type):
+            ty = ty.CHUNK_TYPE
+        return self.chunks[ty]
+
+    @overload
+    def get_all_chunks(self, ty: PngChunkType) -> Sequence[PngChunk]: ...
+
+    @overload
+    def get_all_chunks[C: TypedPngChunk](self, ty: type[C]) -> Sequence[C]: ...
+
+    def get_all_chunks(
+        self, ty: PngChunkType | type[TypedPngChunk]
+    ) -> Sequence[PngChunk]:
+        if isinstance(ty, type):
+            ty = ty.CHUNK_TYPE
+        return self.chunks.getall(ty)
 
     @classmethod
     def read(cls, fp: BinaryIO) -> PngFile:
