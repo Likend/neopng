@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, override
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from ._enum import Enum
+    from ._field_type import Enum
 
 
 class VerifyError(Exception): ...

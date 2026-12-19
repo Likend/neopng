@@ -8,6 +8,7 @@ from collections.abc import Buffer, Generator, Iterable, MutableSequence, Sequen
 from io import BytesIO
 from typing import (
     TYPE_CHECKING,
+    Any,
     BinaryIO,
     ClassVar,
     Literal,
@@ -17,7 +18,9 @@ from typing import (
     override,
 )
 
-from .struct import Enum, field
+from png.struct._field import iter_fields
+
+from .struct import Enum, Field, Int8, Int16, Int32
 
 
 class PngChunkType(bytes):
@@ -159,6 +162,10 @@ class GenericPngChunk(PngChunk):
     def verify(self) -> None:
         return
 
+    @override
+    def __repr__(self) -> str:
+        return f"GenericPngChunk(chunk_type={self.chunk_type}, length={self.length})"
+
 
 class TypedPngChunk(PngChunk):
     CHUNK_TYPE: ClassVar[PngChunkType] = NotImplemented
@@ -194,6 +201,31 @@ class TypedPngChunk(PngChunk):
     def verify(self) -> None:
         pass
 
+    @override
+    def __repr__(self) -> str:
+        ret = type(self).__name__ + "("
+        kvs: list[str] = []
+        keys: dict[str, Field[Any]] = {}
+        for field in iter_fields(type(self)):
+            keys[field.__name__] = field
+        for field in iter_fields(type(self)):
+            name = field.__name__
+            if name.endswith("_raw") and name[:-4] in keys:
+                continue
+            try:
+                value = field.__get__(self, type(self))
+            except Exception:
+                name += "_raw"
+                field_raw = keys.get(name)
+                if field_raw is None:
+                    raise
+                value = field_raw.__get__(self, type(self))
+            kvs.append(f"{name}={value}")
+
+        ret += ", ".join(kvs)
+        ret += ")"
+        return ret
+
 
 @final
 class IhdrChunk(TypedPngChunk):
@@ -217,7 +249,7 @@ class IhdrChunk(TypedPngChunk):
 
         super().__init__(chunk_data)
 
-    class ColorType(Enum):
+    class ColorType(Enum, Int8):
         GRAYSCALE = 0
         RGB = 2
         INDEXED = 3
@@ -236,40 +268,23 @@ class IhdrChunk(TypedPngChunk):
         def contains_alpha(self) -> bool:
             return self in [self.GRAYSCALE_ALPHA, self.RGB_ALPHA]
 
-    class CompressionMethod(Enum):
+    class CompressionMethod(Enum, Int8):
         FLATE = 0
 
-    class FilterMethod(Enum):
+    class FilterMethod(Enum, Int8):
         ADATIVE = 0
 
-    class InterlaceMethod(Enum):
+    class InterlaceMethod(Enum, Int8):
         NONE = 0
         ADAM7 = 1
 
-    @field(">I", 0)
-    def width(self) -> int: ...
-
-    @field(">I", 4)
-    def height(self) -> int: ...
-
-    @field(">B", 8)
-    def bit_depth(self) -> int: ...
-
-    @field(">B", 9)
-    def color_type(self, i: int) -> ColorType:
-        return self.ColorType(i)
-
-    @field(">B", 10)
-    def compression_method(self, i: int) -> CompressionMethod:
-        return self.CompressionMethod(i)
-
-    @field(">B", 11)
-    def filter_method(self, i: int) -> FilterMethod:
-        return self.FilterMethod(i)
-
-    @field(">B", 12)
-    def interlace_method(self, i: int) -> InterlaceMethod:
-        return self.InterlaceMethod(i)
+    width = Field(Int32, 0)
+    height = Field(Int32, 4)
+    bit_depth = Field(Int8, 8)
+    color_type = Field(ColorType, 9)
+    compression_method = Field(CompressionMethod, 10)
+    filter_method = Field(FilterMethod, 11)
+    interlace_method = Field(InterlaceMethod, 12)
 
     @override
     def verify(self) -> None:
@@ -314,14 +329,9 @@ class PtleItem:
     def get(self) -> tuple[int, int, int]:
         return self.red, self.green, self.blue
 
-    @field(">B", 0)
-    def red(self) -> int: ...
-
-    @field(">B", 1)
-    def green(self) -> int: ...
-
-    @field(">B", 2)
-    def blue(self) -> int: ...
+    red = Field(Int8, 0)
+    green = Field(Int8, 1)
+    blue = Field(Int8, 2)
 
     def __iter__(self) -> Generator[int]:
         """To support sequence unpacking.
@@ -527,27 +537,21 @@ class TrnsChunk(TypedPngChunk):
         return self.chunk_data
 
     # For color types 0 (grayscale)
-    @field(">H", 0)
-    def gray(self) -> int: ...
+    gray = Field(Int16, 0)
 
     @gray.enable_if
-    def is_gray(self) -> bool:
+    def _is_gray(self) -> bool:
         return self.color_type == IhdrChunk.ColorType.GRAYSCALE
 
     # For color types 2 (truecolor)
-    @field(">H", 0)
-    def red(self) -> int: ...
-
-    @field(">H", 2)
-    def green(self) -> int: ...
-
-    @field(">H", 4)
-    def blue(self) -> int: ...
+    red = Field(Int16, 0)
+    green = Field(Int16, 2)
+    blue = Field(Int16, 4)
 
     @red.enable_if
     @green.enable_if
     @blue.enable_if
-    def is_truecolor(self) -> bool:
+    def _is_truecolor(self) -> bool:
         return self.color_type == IhdrChunk.ColorType.RGB
 
 
@@ -577,53 +581,23 @@ class ChrmChunk(TypedPngChunk):
             chunk_data = bytearray(32)
         super().__init__(chunk_data)
 
-    @field(">I", 0)
-    def white_point_x_raw(self) -> int: ...
+    white_point_x_raw = Field(Int32, 0)
+    white_point_y_raw = Field(Int32, 4)
+    red_x_raw = Field(Int32, 8)
+    red_y_raw = Field(Int32, 12)
+    green_x_raw = Field(Int32, 16)
+    green_y_raw = Field(Int32, 20)
+    blue_x_raw = Field(Int32, 24)
+    blue_y_raw = Field(Int32, 28)
 
-    @field(">I", 4)
-    def white_point_y_raw(self) -> int: ...
-
-    @field(">I", 8)
-    def red_x_raw(self) -> int: ...
-
-    @field(">I", 12)
-    def red_y_raw(self) -> int: ...
-
-    @field(">I", 16)
-    def green_x_raw(self) -> int: ...
-
-    @field(">I", 20)
-    def green_y_raw(self) -> int: ...
-
-    @field(">I", 24)
-    def blue_x_raw(self) -> int: ...
-
-    @field(">I", 28)
-    def blue_y_raw(self) -> int: ...
-
-    @field(">I", 0)
-    def white_point_x(self) -> float: ...
-
-    @field(">I", 4)
-    def white_point_y(self) -> float: ...
-
-    @field(">I", 8)
-    def red_x(self) -> float: ...
-
-    @field(">I", 12)
-    def red_y(self) -> float: ...
-
-    @field(">I", 16)
-    def green_x(self) -> float: ...
-
-    @field(">I", 20)
-    def green_y(self) -> float: ...
-
-    @field(">I", 24)
-    def blue_x(self) -> float: ...
-
-    @field(">I", 28)
-    def blue_y(self) -> float: ...
+    white_point_x = white_point_x_raw.copy()
+    white_point_y = white_point_y_raw.copy()
+    red_x = red_x_raw.copy()
+    red_y = red_y_raw.copy()
+    green_x = green_x_raw.copy()
+    green_y = green_y_raw.copy()
+    blue_x = blue_x_raw.copy()
+    blue_y = blue_y_raw.copy()
 
     @white_point_x.getter
     @white_point_y.getter
@@ -670,11 +644,12 @@ class GamaChunk(TypedPngChunk):
             chunk_data = bytearray(4)
         super().__init__(chunk_data)
 
-    @field(">I", 0)
-    def image_gamma_raw(self) -> int: ...
+    image_gamma_raw = Field(Int32, 0)
 
-    @field(">I", 0)
-    def image_gamma(self, value: int) -> float:
+    image_gamma = image_gamma_raw.copy()
+
+    @image_gamma.getter
+    def _image_gamma_getter(self, value: int) -> float:
         return value / 100000
 
     @image_gamma.setter
@@ -734,12 +709,10 @@ class IccpChunk(_KeyValuePairChunk):
     profile_name_raw = _KeyValuePairChunk.keyword_raw
     profile_name = _KeyValuePairChunk.keyword
 
-    class CompressionMethod(Enum):
+    class CompressionMethod(Enum, Int8):
         FLATE = 0
 
-    @field(">B", 1)
-    def compression_method(self, value: int) -> CompressionMethod:
-        return self.CompressionMethod(value)
+    compression_method = Field(CompressionMethod, 1)
 
     @compression_method.based_on_offset
     def _offset_based(self) -> int:
@@ -803,21 +776,15 @@ class SbitChunk(TypedPngChunk):
             chunk_data = bytearray(_SBIT_LENGTH_MAP[self.color_type])
         super().__init__(chunk_data)
 
-    @field(">B", 0)
-    def grayscale_bits(self) -> int: ...
-
-    @field(">B", 0)
-    def red_bits(self) -> int: ...
-
-    @field(">B", 1)
-    def green_bits(self) -> int: ...
-
-    @field(">B", 2)
-    def blue_bits(self) -> int: ...
+    grayscale_bits = Field(Int8, 0)
 
     @grayscale_bits.enable_if
     def _is_grayscale(self) -> bool:
         return self.color_type.is_grayscale()
+
+    red_bits = Field(Int8, 0)
+    green_bits = Field(Int8, 1)
+    blue_bits = Field(Int8, 2)
 
     @red_bits.enable_if
     @green_bits.enable_if
@@ -828,8 +795,7 @@ class SbitChunk(TypedPngChunk):
             or self.color_type == IhdrChunk.ColorType.INDEXED
         )
 
-    @field(">B", 0)
-    def alpha_bits(self) -> int: ...
+    alpha_bits = Field(Int8, 0)
 
     @alpha_bits.enable_if
     def _is_alpha(self) -> bool:
@@ -863,7 +829,7 @@ class SrgbChunk(TypedPngChunk):
             chunk_data = bytearray(1)
         super().__init__(chunk_data)
 
-    class RenderingIntent(Enum):
+    class RenderingIntent(Enum, Int8):
         PERCEPTUAL = 0
         """for images preferring good adaptation to the output device gamut at
         the expense of colorimetric accuracy, such as photographs."""
@@ -877,9 +843,7 @@ class SrgbChunk(TypedPngChunk):
         """for images requiring preservation of absolute colorimetry, such as
         previews of images destined for a different output device (proofs)."""
 
-    @field(">B", 0)
-    def rendering_itent(self, value: int) -> RenderingIntent:
-        return self.RenderingIntent(value)
+    rendering_itent = Field(RenderingIntent, 0)
 
     @override
     def verify(self) -> None:
@@ -929,12 +893,10 @@ class ZtxtChunk(_KeyValuePairChunk):
 
     CHUNK_TYPE = PngChunkType(b"zTXt")
 
-    class CompressionMethod(Enum):
+    class CompressionMethod(Enum, Int8):
         FLATE = 0
 
-    @field(">B", 1)
-    def compression_method(self, value: int) -> CompressionMethod:
-        return self.CompressionMethod(value)
+    compression_method = Field(Int8, 1)
 
     @compression_method.based_on_offset
     def _offset_based(self) -> int:
@@ -975,20 +937,15 @@ class ItxtChunk(_KeyValuePairChunk):
         if self._sep_pos3 != -1:
             raise ValueError("a null separator should be set inside this chunk")
 
-    class CompressionFlag(Enum):
+    class CompressionFlag(Enum, Int8):
         UNCOMPRESSED = 0
         COMPRESSED = 1
 
-    class CompressionMethod(Enum):
+    class CompressionMethod(Enum, Int8):
         FLATE = 0
 
-    @field(">B", 1)
-    def compression_flag(self, value: int) -> CompressionFlag:
-        return self.CompressionFlag(value)
-
-    @field(">B", 2)
-    def compression_method(self, value: int) -> CompressionMethod:
-        return self.CompressionMethod(value)
+    compression_flag = Field(CompressionFlag, 1)
+    compression_method = Field(CompressionMethod, 2)
 
     @compression_flag.based_on_offset
     @compression_method.based_on_offset
@@ -1095,30 +1052,23 @@ class BkgdChunk(TypedPngChunk):
         super().__init__(chunk_data)
 
     # For color type 3 (indexed color)
-    @field(">B", 0)
-    def palette(self) -> int: ...
+    palette = Field(Int8, 0)
 
     @palette.enable_if
     def is_palette(self) -> bool:
         return self.color_type.is_indexed()
 
     # For color types 0 and 4 (grayscale, with or without apha)
-    @field(">H", 0)
-    def gray(self) -> int: ...
+    gray = Field(Int16, 0)
 
     @gray.enable_if
     def is_gray(self) -> bool:
         return self.color_type.is_grayscale()
 
     # For color types 2 and 6 (truecolor, with or without alpha)
-    @field(">H", 0)
-    def red(self) -> int: ...
-
-    @field(">H", 2)
-    def green(self) -> int: ...
-
-    @field(">H", 4)
-    def blue(self) -> int: ...
+    red = Field(Int16, 0)
+    green = Field(Int16, 2)
+    blue = Field(Int16, 4)
 
     @red.enable_if
     @green.enable_if
@@ -1240,19 +1190,13 @@ class PhysChunk(TypedPngChunk):
             chunk_data = bytearray(9)
         super().__init__(chunk_data)
 
-    @field(">I", 0)
-    def pixels_per_unit_x(self) -> int: ...
-
-    @field(">I", 4)
-    def pixels_per_unit_y(self) -> int: ...
-
-    class UnitSpecifier(Enum):
+    class UnitSpecifier(Enum, Int8):
         UNKNOWN = 0
         METER = 1
 
-    @field(">B", 9)
-    def unit(self, value: int) -> UnitSpecifier:
-        return self.UnitSpecifier(value)
+    pixels_per_unit_x = Field(Int32, 0)
+    pixels_per_unit_y = Field(Int32, 4)
+    unit = Field(UnitSpecifier, 8)
 
     @override
     def verify(self) -> None:
@@ -1281,23 +1225,12 @@ class TimeChunk(TypedPngChunk):
             chunk_data = bytearray(7)
         super().__init__(chunk_data)
 
-    @field(">H", 0)
-    def year(self) -> int: ...
-
-    @field(">B", 2)
-    def month(self) -> int: ...
-
-    @field(">B", 3)
-    def day(self) -> int: ...
-
-    @field(">B", 4)
-    def hour(self) -> int: ...
-
-    @field(">B", 5)
-    def minute(self) -> int: ...
-
-    @field(">B", 6)
-    def second(self) -> int: ...
+    year = Field(Int16, 0)
+    month = Field(Int8, 2)
+    day = Field(Int8, 3)
+    hour = Field(Int8, 4)
+    minute = Field(Int8, 5)
+    second = Field(Int8, 6)
 
     @override
     def verify(self) -> None:

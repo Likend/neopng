@@ -1,6 +1,6 @@
 import pytest
 
-from png.struct import Enum, field
+from png.struct import Enum, Field, Int8, Int16, Int32
 
 
 class Fixture:
@@ -11,46 +11,36 @@ class Fixture:
     def __buffer__(self, flags: int) -> memoryview:
         return self.buffer.__buffer__(flags)
 
-    @field(">B", 0)
-    def uint8(self) -> int: ...
+    uint8 = Field(Int8, 0)
+    uint16 = Field(Int16, 2)
+    uint32 = Field(Int32, 2)
 
-    @field(">H", 2)
-    def uint16(self) -> int: ...
-
-    @field(">I", 2)
-    def uint32(self) -> int: ...
-
-    class Type(Enum):
+    class Type(Enum, Int8):
         NONE = 70
         HAS = 140
 
-    @field(">B", 6)
-    def type(self, v: int) -> Type:
-        return self.Type(v)
+    type = Field(Type, 6)
 
-    @field(">H", 2)
-    def uint16_mult10(self, value: int) -> int:
+    uint16_mult10 = Field(Int16, 2)
+
+    @uint16_mult10.getter
+    def uint16_mult10_getter(self, value: int) -> int:
         return value * 10
 
     @uint16_mult10.setter
     def uint16_mult10_setter(self, value: int) -> int:
         return value // 10
 
-    @field(">I", 2)
-    def uint32_conditional(self) -> int: ...
+    uint32_conditional = Field(Int32, 2)
 
     @uint32_conditional.enable_if
     def uint32_conditional_condition(self) -> bool:
         return self.switch
 
-    @field(">B", 0)
-    def field0(self) -> int: ...
-    @field(">B", 1)
-    def field1(self) -> int: ...
-    @field(">B", 2)
-    def field2(self) -> int: ...
-    @field(">B", 3)
-    def field3(self) -> int: ...
+    field0 = Field(Int8, 0)
+    field1 = Field(Int8, 1)
+    field2 = Field(Int8, 2)
+    field3 = Field(Int8, 3)
 
     @field0.getter
     @field1.getter
@@ -73,8 +63,7 @@ class Fixture:
     def _field_condition(self) -> bool:
         return self.switch
 
-    @field(">B", 1)
-    def offset_field(self) -> int: ...
+    offset_field = Field(Int8, 1)
 
     @offset_field.based_on_offset
     def offset_field_based_offset(self) -> int:
@@ -104,7 +93,7 @@ def test_field_enum():
 
     cls.type = Fixture.Type.HAS
     assert cls.buffer == bytearray([10, 20, 30, 40, 50, 60, 140, 80])
-    cls.type = 150  # pyright: ignore[reportAttributeAccessIssue]
+    cls.type = 150
     assert cls.buffer == bytearray([10, 20, 30, 40, 50, 60, 150, 80])
 
 
