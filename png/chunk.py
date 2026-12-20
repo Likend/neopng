@@ -203,20 +203,22 @@ class TypedPngChunk(PngChunk):
 
     @override
     def __repr__(self) -> str:
-        ret = type(self).__name__ + "("
         kvs: list[str] = []
         keys: dict[str, Field[Any]] = {}
         for field in iter_fields(type(self)):
             keys[field.__name__] = field
         for field in iter_fields(type(self)):
+            # Fields should satisfy its condition
             if not field.condition(self):
                 continue
+            # Ignore "raw" field if its relative processed field is present
             name = field.__name__
             if name.endswith("_raw") and name[:-4] in keys:
                 continue
             try:
                 value = field.__get__(self, type(self))
             except Exception:
+                # Fallback to raw data
                 name += "_raw"
                 field_raw = keys.get(name)
                 if field_raw is None:
@@ -224,6 +226,7 @@ class TypedPngChunk(PngChunk):
                 value = field_raw.__get__(self, type(self))
             kvs.append(f"{name}={value}")
 
+        ret = type(self).__name__ + "("
         ret += ", ".join(kvs)
         ret += ")"
         return ret
