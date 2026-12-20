@@ -667,12 +667,14 @@ class GamaChunk(TypedPngChunk):
 class _KeyValuePairChunk(TypedPngChunk):
     def __init__(self, chunk_data: Buffer):
         super().__init__(chunk_data)
-        self._update_separator_position()
+        # self._update_separator_position()
 
     def _update_separator_position(self):
         self._sep_pos = self.chunk_data.find(0)
-        if self._sep_pos != -1:
-            raise ValueError("a null separator should be set inside this chunk")
+        if self._sep_pos == -1:
+            raise ValueError(
+                f"a null separator should be set inside chunk {type(self).__name__}"
+            )
 
     @TypedPngChunk.chunk_data.setter
     def chunk_data(self, chunk_data: Buffer):
@@ -1221,6 +1223,8 @@ class TimeChunk(TypedPngChunk):
 
     The timestamp is recorded in UTC timezone.
     """
+
+    CHUNK_TYPE = PngChunkType(b"tIME")
 
     def __init__(self, chunk_data: Buffer | None = None):
         if chunk_data is None:
