@@ -8,6 +8,7 @@ from multicollections import MultiDict
 
 from png.chunk import (
     BkgdChunk,
+    CanvChunk,
     ChrmChunk,
     GamaChunk,
     GenericPngChunk,
@@ -118,6 +119,8 @@ class PngFile:
                     chunk = PhysChunk(chunk_data=chunk_data)
                 case TimeChunk.CHUNK_TYPE:
                     chunk = TimeChunk(chunk_data=chunk_data)
+                case CanvChunk.CHUNK_TYPE:
+                    chunk = CanvChunk(chunk_data=chunk_data)
                 case _:
                     chunk = chunk_raw
                     _logger.warning(f"Unknown chunk type: {chunk_type}")

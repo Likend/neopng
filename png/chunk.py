@@ -1245,3 +1245,24 @@ class TimeChunk(TypedPngChunk):
     def verify(self) -> None:
         if self.length != 7:
             raise ValueError(f"tIME chunk size should be 7, but actual {self.length}")
+
+
+# Collected private chunks out of PNG specification
+class CanvChunk(TypedPngChunk):
+    """The caNv chunk is a private chunk of ImageMagick application (and its
+    fork GraphicsMagick) that specifies the original information of the image
+    before cropping. It contains:
+    - width    (4 bytes)
+    - height   (4 bytes)
+    - X offset (4 bytes)
+    - Y offset (4 bytes)
+
+    All the fields above are in pixels.
+    """
+
+    CHUNK_TYPE = PngChunkType(b"caNv")
+
+    width = Field(Int32, 0)
+    height = Field(Int32, 4)
+    offset_x = Field(Int32, 8)
+    offset_y = Field(Int32, 12)
