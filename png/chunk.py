@@ -209,6 +209,8 @@ class TypedPngChunk(PngChunk):
         for field in iter_fields(type(self)):
             keys[field.__name__] = field
         for field in iter_fields(type(self)):
+            if not field.condition(self):
+                continue
             name = field.__name__
             if name.endswith("_raw") and name[:-4] in keys:
                 continue
